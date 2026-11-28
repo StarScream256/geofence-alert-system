@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, CircleHelp, ClipboardCheck, FileText, Radio, Settings, Shield, ShieldAlert, Users } from 'lucide-react'
-import { StatusBadge, statusClass } from '../components/StatusBadge'
+import { StatusBadge } from '../components/StatusBadge'
 import type { Worker, Zone } from '../types'
+import { statusClass } from '../components/statusConstants'
 
 type Props = {
   zones: Zone[]

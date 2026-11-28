@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react'
 import type { Worker } from '../types'
-import { StatusBadge, statusClass } from './StatusBadge'
+import { StatusBadge } from './StatusBadge'
 
 export function WorkerTable({
   workers,

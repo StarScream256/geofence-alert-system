@@ -1,7 +1,7 @@
 import { Activity, ArrowDownToLine, ChevronDown, Filter, Search, Shield } from 'lucide-react'
 import { initialWorkers } from '../data/demoData'
 import type { PersonStatus, Worker } from '../types'
-import { statusClass } from '../components/StatusBadge'
+import { statusClass } from '../components/statusConstants'
 import { WorkerTable } from '../components/WorkerTable'
 
 const statuses: PersonStatus[] = ['AMAN', 'PERINGATAN', 'BAHAYA', 'PERLU DICEK', 'OFFLINE']

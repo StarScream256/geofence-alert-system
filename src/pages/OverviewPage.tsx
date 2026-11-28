@@ -14,7 +14,8 @@ import {
   Wifi,
 } from 'lucide-react'
 import { LeafletGeofenceMap } from '../components/LeafletGeofenceMap'
-import { StatusBadge, statusClass } from '../components/StatusBadge'
+import { StatusBadge } from '../components/StatusBadge'
+import { statusClass } from '../components/statusConstants'
 import { WorkerTable } from '../components/WorkerTable'
 import type { PageKey, Worker, Zone } from '../types'
 

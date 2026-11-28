@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, MapPin, Siren, Shield } from 'lucide-react'
-import { StatusBadge, statusClass } from '../components/StatusBadge'
+import { StatusBadge } from '../components/StatusBadge'
+import { statusClass } from '../components/statusConstants'
 import type { Worker } from '../types'
 
 type Props = {

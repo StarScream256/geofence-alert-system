@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { AlertTriangle, Check, Layers3, Save, Shield, Trash2, Wifi } from 'lucide-react'
 import { LeafletGeofenceMap } from '../components/LeafletGeofenceMap'
 import type { GeofenceGeometry, Zone } from '../types'
@@ -15,10 +15,6 @@ export function ZonesPage({ zones, onSaveZones, onNotify }: Props) {
   const [draftName, setDraftName] = useState('')
   const [draftKind, setDraftKind] = useState('RESTRICTED')
   const [draftSeverity, setDraftSeverity] = useState<Zone['severity']>('WASPADA')
-
-  useEffect(() => {
-    setWorkingZones(zones)
-  }, [zones])
 
   const hasUnsavedChanges = JSON.stringify(workingZones) !== JSON.stringify(zones)
   const mappedCount = workingZones.filter((zone) => zone.geometry).length

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   FileText,
   Gauge,
   Layers3,
+  LogOut,
   Map,
   MapPin,
   Menu,
@@ -20,9 +21,12 @@ import {
   X,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import type { Session } from '@supabase/supabase-js'
+import { supabase } from './lib/supabaseClient'
 import { AuditPage } from './pages/AuditPage'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { ClearancePage } from './pages/ClearancePage'
+import { LoginPage } from './pages/LoginPage'
 import { MapPage } from './pages/MapPage'
 import { MusterPage } from './pages/MusterPage'
 import { OverviewPage } from './pages/OverviewPage'
@@ -78,6 +82,60 @@ const titleByPage: Record<PageKey, { title: string; subtitle: string }> = {
 }
 
 function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [authError, setAuthError] = useState('')
+
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      setAuthLoading(false)
+      setAuthError('')
+    })
+
+    return () => subscription.unsubscribe()
+  }, [])
+
+  const signOut = async () => {
+    try {
+      const { error } = await supabase.auth.signOut()
+      if (error) {
+        console.error('Gagal mengakhiri sesi Supabase.', error)
+        setAuthError(`Gagal keluar: ${error.message}`)
+      }
+    } catch (error) {
+      console.error('Gagal mengakhiri sesi Supabase.', error)
+      setAuthError(error instanceof Error ? `Gagal keluar: ${error.message}` : 'Gagal keluar dari akun.')
+    }
+  }
+
+  if (authLoading) {
+    return <main className="auth-loading" role="status">Memeriksa sesi akun…</main>
+  }
+
+  if (!session) return <LoginPage initialError={authError} />
+
+  return (
+    <Dashboard
+      session={session}
+      authError={authError}
+      onClearAuthError={() => setAuthError('')}
+      onSignOut={signOut}
+    />
+  )
+}
+
+function Dashboard({
+  session,
+  authError,
+  onClearAuthError,
+  onSignOut,
+}: {
+  session: Session
+  authError: string
+  onClearAuthError: () => void
+  onSignOut: () => Promise<void>
+}) {
   const [activePage, setActivePage] = useState<PageKey>('overview')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [workers] = useState(initialWorkers)
@@ -94,6 +152,7 @@ function App() {
   const [selectedZone, setSelectedZone] = useState('ZN-BLAST-04')
   const [privacyMode, setPrivacyMode] = useState<'ZONE_LEVEL' | 'FULL'>('ZONE_LEVEL')
   const [cellSize, setCellSize] = useState('50 m')
+  const userEmail = session.user.email ?? 'Pengguna'
 
   const filteredWorkers = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -251,10 +310,15 @@ function App() {
             <span className="connection-badge"><span /> SIMULASI AKTIF</span>
             <div className="top-alert alert-danger"><AlertTriangle size={14} /> {counts.danger} Bahaya</div>
             <div className="top-alert alert-warn"><AlertTriangle size={14} /> {counts.warn + counts.check} Perlu tindak</div>
-            <button className="profile-button" onClick={() => notify('Sesi demonstrasi: Pengawas K3 · akses data simulasi.')}>
-              <span className="profile-avatar">HK</span>
-              <span><strong>Hadi Kurnia</strong><small>Pengawas K3</small></span>
-              <ChevronDown size={14} />
+            <button
+              className="profile-button"
+              onClick={() => void onSignOut()}
+              title="Keluar dari akun"
+              aria-label={`Keluar dari akun ${userEmail}`}
+            >
+              <span className="profile-avatar">{userEmail.slice(0, 2).toUpperCase()}</span>
+              <span><strong>{userEmail}</strong><small>Akun terautentikasi</small></span>
+              <LogOut size={14} />
             </button>
           </div>
         </header>
@@ -283,6 +347,13 @@ function App() {
               <CheckCircle2 size={16} />
               <span>{notice}</span>
               <button aria-label="Tutup notifikasi" onClick={() => setNotice('')}><X size={15} /></button>
+            </div>
+          )}
+          {authError && (
+            <div className="notice-banner auth-session-error" role="alert">
+              <AlertTriangle size={16} />
+              <span>{authError}</span>
+              <button aria-label="Tutup pesan autentikasi" onClick={onClearAuthError}><X size={15} /></button>
             </div>
           )}
 

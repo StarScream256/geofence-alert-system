@@ -1,0 +1,316 @@
+import { supabase } from '../lib/supabaseClient'
+import type { Json } from '../lib/database.types'
+import type {
+  ActiveAssignment,
+  AuditEntry,
+  CurrentPosition,
+  Device,
+  GeofenceGeometry,
+  OperationalSnapshot,
+  PointGeometry,
+  Position,
+  SafetyEvent,
+  Zone,
+  ZoneStatus,
+} from '../types'
+
+function isPosition(value: unknown): value is Position {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    typeof value[0] === 'number' &&
+    Number.isFinite(value[0]) &&
+    value[0] >= -180 &&
+    value[0] <= 180 &&
+    typeof value[1] === 'number' &&
+    Number.isFinite(value[1]) &&
+    value[1] >= -90 &&
+    value[1] <= 90
+  )
+}
+
+function parseGeometry(value: Json | null): unknown {
+  if (typeof value === 'string') return JSON.parse(value) as unknown
+  return value
+}
+
+function parseZoneGeometry(value: Json | null, zoneId: string): GeofenceGeometry {
+  const parsed = parseGeometry(value)
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error(`Zona ${zoneId} mengembalikan geometri yang tidak valid.`)
+  }
+
+  const geometry = parsed as { type?: unknown; coordinates?: unknown }
+  if (!Array.isArray(geometry.coordinates)) {
+    throw new Error(`Geometri zona ${zoneId} tidak memiliki coordinates yang valid.`)
+  }
+
+  if (geometry.type === 'Polygon') {
+    const rings = geometry.coordinates
+    if (
+      !rings.every(
+        (ring) =>
+          Array.isArray(ring) &&
+          ring.length >= 4 &&
+          ring.every(isPosition),
+      )
+    ) {
+      throw new Error(`Koordinat polygon zona ${zoneId} tidak valid.`)
+    }
+
+    return { type: 'Polygon', coordinates: geometry.coordinates as Position[][] }
+  }
+
+  if (geometry.type === 'MultiPolygon') {
+    const polygons = geometry.coordinates
+    if (
+      !polygons.every(
+        (polygon) =>
+          Array.isArray(polygon) &&
+          polygon.length > 0 &&
+          polygon.every(
+            (ring) =>
+              Array.isArray(ring) &&
+              ring.length >= 4 &&
+              ring.every(isPosition),
+          ),
+      )
+    ) {
+      throw new Error(`Koordinat multipolygon zona ${zoneId} tidak valid.`)
+    }
+
+    return { type: 'MultiPolygon', coordinates: geometry.coordinates as Position[][][] }
+  }
+
+  throw new Error(`Tipe geometri zona ${zoneId} bukan Polygon atau MultiPolygon.`)
+}
+
+function parsePointGeometry(value: Json | null, recordId: string): PointGeometry | null {
+  const parsed = parseGeometry(value)
+  if (parsed === null) return null
+  if (typeof parsed !== 'object') {
+    throw new Error(`Lokasi ${recordId} mengembalikan geometri yang tidak valid.`)
+  }
+
+  const geometry = parsed as { type?: unknown; coordinates?: unknown }
+  if (geometry.type !== 'Point' || !isPosition(geometry.coordinates)) {
+    throw new Error(`Lokasi ${recordId} bukan Point GeoJSON yang valid.`)
+  }
+
+  return { type: 'Point', coordinates: geometry.coordinates }
+}
+
+function parseZoneStatus(value: string, zoneId: string): ZoneStatus {
+  if (value === 'DRAFT' || value === 'ACTIVE' || value === 'ARCHIVED') return value
+  throw new Error(`Zona ${zoneId} memiliki status yang tidak dikenal: ${value}.`)
+}
+
+export async function fetchZones(): Promise<Zone[]> {
+  const { data, error } = await supabase.rpc('get_zones_geojson')
+  if (error) throw error
+
+  return data.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    severity: row.severity,
+    status: parseZoneStatus(row.status, row.id),
+    version: row.version,
+    warnBufferM: row.warn_buffer_m,
+    validFrom: row.valid_from,
+    validTo: row.valid_to,
+    geometry: parseZoneGeometry(row.geometry, row.id),
+  }))
+}
+
+export async function fetchActiveAssignments(): Promise<ActiveAssignment[]> {
+  const now = new Date().toISOString()
+  const { data, error } = await supabase
+    .from('assignment')
+    .select('id, device_id, worker_id, shift_start, shift_end')
+    .lte('shift_start', now)
+    .or(`shift_end.is.null,shift_end.gt.${now}`)
+    .order('shift_start', { ascending: false })
+
+  if (error) throw error
+
+  return data.map((row) => ({
+    id: row.id,
+    deviceId: row.device_id,
+    workerId: row.worker_id,
+    shiftStart: row.shift_start,
+    shiftEnd: row.shift_end,
+  }))
+}
+
+export async function fetchDevices(): Promise<Device[]> {
+  const { data, error } = await supabase
+    .from('device')
+    .select('id, battery, last_seen, zones_version_synced, state')
+    .order('id')
+
+  if (error) throw error
+
+  return data.map((row) => ({
+    id: row.id,
+    battery: row.battery,
+    lastSeen: row.last_seen,
+    zonesVersionSynced: row.zones_version_synced,
+    state: row.state,
+  }))
+}
+
+export async function fetchCurrentPositions(): Promise<CurrentPosition[]> {
+  const { data, error } = await supabase.rpc('get_current_positions')
+  if (error) throw error
+
+  return data.map((row) => {
+    const geometry = parsePointGeometry(row.geometry, row.device_id)
+    if (!geometry) throw new Error(`Perangkat ${row.device_id} tidak memiliki lokasi.`)
+    return {
+      deviceId: row.device_id,
+      workerId: row.worker_id,
+      fullName: row.full_name,
+      roleTitle: row.role_title,
+      company: row.company,
+      shiftStart: row.shift_start,
+      shiftEnd: row.shift_end,
+      battery: row.battery,
+      lastSeen: row.last_seen,
+      zonesVersionSynced: row.zones_version_synced,
+      deviceState: row.device_state,
+      timestamp: row.ts,
+      geometry,
+      accuracy: row.acc,
+    }
+  })
+}
+
+export async function fetchRecentSafetyEvents(): Promise<SafetyEvent[]> {
+  const { data, error } = await supabase.rpc('get_recent_safety_events')
+  if (error) throw error
+
+  return data.map((row) => ({
+    eventId: row.event_id,
+    deviceId: row.device_id,
+    sequence: Number(row.seq),
+    type: row.type,
+    zoneId: row.zone_id,
+    zoneVersion: row.zone_version,
+    timestamp: row.ts,
+    geometry: parsePointGeometry(row.geometry, row.event_id),
+    accuracy: row.acc,
+    deviceState: row.device_state,
+    battery: row.battery,
+    receivedAt: row.received_at,
+  }))
+}
+
+export async function fetchAuditEntries(): Promise<AuditEntry[]> {
+  const { data, error } = await supabase
+    .from('audit_log')
+    .select('id, ts, actor, action, target, detail, reason')
+    .order('ts', { ascending: false })
+    .limit(100)
+
+  if (error) throw error
+
+  return data.map((row) => ({
+    id: row.id,
+    timestamp: row.ts,
+    actorId: row.actor,
+    action: row.action,
+    target: row.target,
+    detail: row.detail,
+    reason: row.reason,
+  }))
+}
+
+export async function publishZone(zone: Omit<Zone, 'status' | 'version'>): Promise<void> {
+  const { error } = await supabase.rpc('publish_zone', {
+    p_id: zone.id,
+    p_kind: zone.kind,
+    p_severity: zone.severity,
+    p_warn_buffer_m: zone.warnBufferM,
+    p_geometry: zone.geometry,
+  })
+
+  if (error) throw error
+}
+
+export async function archiveZone(zoneId: string): Promise<void> {
+  const { error } = await supabase.rpc('archive_zone', { p_id: zoneId })
+  if (error) throw error
+}
+
+export function isCurrentZone(zone: Zone, now = Date.now()): boolean {
+  return (
+    zone.status === 'ACTIVE' &&
+    (!zone.validFrom || Date.parse(zone.validFrom) <= now) &&
+    (!zone.validTo || Date.parse(zone.validTo) > now)
+  )
+}
+
+export function getCurrentSafetyStates(events: SafetyEvent[]): Map<string, 'DANGER' | 'WARNING' | 'SAFE'> {
+  const states = new Map<string, 'DANGER' | 'WARNING' | 'SAFE'>()
+  const relevantEvents = events
+    .filter((event) =>
+      ['ENTER_WARNING', 'ENTER_DANGER', 'EXIT_WARNING', 'EXIT_DANGER'].includes(event.type),
+    )
+    .sort((left, right) => {
+      const timeDifference = Date.parse(right.timestamp) - Date.parse(left.timestamp)
+      return timeDifference || right.sequence - left.sequence
+    })
+
+  for (const event of relevantEvents) {
+    if (states.has(event.deviceId)) continue
+    if (event.type === 'ENTER_DANGER') states.set(event.deviceId, 'DANGER')
+    else if (event.type === 'ENTER_WARNING' || event.type === 'EXIT_DANGER') {
+      states.set(event.deviceId, 'WARNING')
+    } else states.set(event.deviceId, 'SAFE')
+  }
+
+  return states
+}
+
+export function isDeviceRecentlySeen(lastSeen: string | null, now = Date.now()): boolean {
+  if (!lastSeen) return false
+  const timestamp = Date.parse(lastSeen)
+  const age = now - timestamp
+  return Number.isFinite(timestamp) && age >= 0 && age <= 15 * 60 * 1000
+}
+
+export async function fetchOperationalSnapshot(): Promise<OperationalSnapshot> {
+  const resources = await Promise.allSettled([
+    fetchZones(),
+    fetchActiveAssignments(),
+    fetchDevices(),
+    fetchCurrentPositions(),
+    fetchRecentSafetyEvents(),
+  ] as const)
+  const errors: string[] = []
+  const resourceErrors: OperationalSnapshot['resourceErrors'] = {}
+
+  const readResource = <Value,>(
+    result: PromiseSettledResult<Value[]>,
+    resource: keyof OperationalSnapshot['resourceErrors'],
+    label: string,
+  ): Value[] => {
+    if (result.status === 'fulfilled') return result.value
+    const detail = result.reason instanceof Error ? result.reason.message : String(result.reason)
+    resourceErrors[resource] = detail
+    errors.push(`${label}: ${detail}`)
+    return []
+  }
+
+  const [zoneResult, assignmentResult, deviceResult, positionResult, eventResult] = resources
+
+  return {
+    zones: readResource(zoneResult, 'zones', 'Zona geofence'),
+    assignments: readResource(assignmentResult, 'assignments', 'Assignment aktif'),
+    devices: readResource(deviceResult, 'devices', 'Perangkat'),
+    positions: readResource(positionResult, 'positions', 'Posisi perangkat'),
+    events: readResource(eventResult, 'events', 'Event keselamatan'),
+    resourceErrors,
+    errors,
+  }
+}

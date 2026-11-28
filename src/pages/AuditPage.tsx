@@ -1,90 +1,169 @@
-import { ArrowDownToLine, AlertTriangle, CheckCircle2, ChevronRight, FileText, Shield } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowDownToLine, FileText, Shield } from 'lucide-react'
+import { Button } from '../components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '../components/ui/card'
+import { fetchAuditEntries } from '../data/operational'
+import type { AuditEntry } from '../types'
 
-const entries = [
-  ['14:28:12', 'SYSTEM DEMO', 'Pembaruan tampilan status', 'D-7F3A', 'Simulasi status bahaya geofence'],
-  ['14:26:50', 'Hadi Kurnia', 'Melihat roster sintetis', 'Roster shift siang', 'Akses mode demonstrasi'],
-  ['14:15:04', 'Hadi Kurnia', 'Membuka detail zona', 'ZN-BLAST-04', 'Memeriksa versi dan ack demo'],
-  ['13:52:40', 'Hadi Kurnia', 'Menjalankan roll-call demo', 'Titik Kumpul Alpha', 'Latihan evakuasi sintetis'],
-  ['13:20:11', 'SYSTEM DEMO', 'Pemeriksaan clearance demo', 'ZN-BLAST-04', 'Tidak digunakan sebagai otorisasi'],
-]
+type AuditLoadState =
+  | { status: 'loading' }
+  | { status: 'loaded'; entries: AuditEntry[] }
+  | { status: 'error'; message: string }
 
-export function AuditPage({
-  privacyMode,
-  setPrivacyMode,
-  onNotify,
-}: {
-  privacyMode: 'ZONE_LEVEL' | 'FULL'
-  setPrivacyMode: (mode: 'ZONE_LEVEL' | 'FULL') => void
-  onNotify: (message: string) => void
-}) {
+function escapeCsvCell(value: string) {
+  const safeValue = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value
+  return `"${safeValue.replaceAll('"', '""')}"`
+}
+
+function describeDetail(detail: unknown) {
+  if (detail === null || detail === undefined) return '—'
+  if (typeof detail === 'string') return detail
+  try {
+    return JSON.stringify(detail)
+  } catch (error) {
+    console.error('Gagal merender detail audit.', error)
+    return 'Detail tidak dapat ditampilkan.'
+  }
+}
+
+export function AuditPage() {
+  const [loadState, setLoadState] = useState<AuditLoadState>({ status: 'loading' })
+
+  useEffect(() => {
+    let active = true
+    void fetchAuditEntries()
+      .then((entries) => {
+        if (active) setLoadState({ status: 'loaded', entries })
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        console.error('Gagal memuat public.audit_log.', error)
+        setLoadState({
+          status: 'error',
+          message: error instanceof Error ? error.message : 'Gagal memuat audit log.',
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const entries = loadState.status === 'loaded' ? loadState.entries : []
+
+  const exportEntries = () => {
+    if (loadState.status !== 'loaded') return
+    const rows = [
+      ['ID', 'Waktu', 'Actor ID', 'Action', 'Target', 'Reason', 'Detail'],
+      ...entries.map((entry) => [
+        String(entry.id),
+        entry.timestamp,
+        entry.actorId ?? '',
+        entry.action,
+        entry.target ?? '',
+        entry.reason ?? '',
+        describeDetail(entry.detail),
+      ]),
+    ]
+    const csv = rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'audit-log.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   return (
-    <>
-      <div className="privacy-banner">
-        <Shield size={19} />
-        <div>
-          <strong>Tujuan pemrosesan dalam rancangan</strong>
-          <p>Keselamatan kerja dan akuntabilitas darurat. Data lokasi tidak untuk penilaian kinerja individu.</p>
-        </div>
-        <span>DEMO PRIVASI</span>
-      </div>
-      <div className="audit-summary">
-        <section className="panel audit-stat"><span>EVENT AUDIT DEMO</span><strong>05</strong><small>Contoh visual lokal</small></section>
-        <section className="panel audit-stat"><span>BREAK-GLASS</span><strong>00</strong><small>Tidak ada akses lokasi presisi</small></section>
-        <section className="panel audit-stat"><span>RETENSI LOKASI</span><strong>24 jam</strong><small>Nilai rancangan, belum dikonfigurasi</small></section>
-      </div>
-      <div className="audit-layout">
-        <section className="panel full-panel audit-table-panel">
-          <div className="panel-heading">
-            <div>
-              <div className="heading-title"><FileText size={17} /><h2>Jejak audit demonstrasi</h2></div>
-              <p>Contoh data untuk menunjukkan struktur log, bukan audit log persisten</p>
-            </div>
-            <button className="secondary-button" onClick={() => onNotify('Ekspor audit akan tersedia setelah API audit dan penyimpanan persisten dibuat.')}>
-              <ArrowDownToLine size={14} /> Ekspor
-            </button>
+    <div className="grid gap-4">
+      <Card className="gap-0">
+        <CardHeader className="flex flex-col justify-between gap-3 border-b border-border p-4 sm:flex-row sm:items-start sm:p-5">
+          <div className="grid gap-1">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <FileText size={18} className="text-muted-foreground" aria-hidden="true" />
+              Audit log tersimpan
+            </CardTitle>
+            <CardDescription className="text-sm">
+              Maksimal 100 record terbaru dari public.audit_log; actor ditampilkan sebagai UUID.
+            </CardDescription>
           </div>
-          <div className="table-scroll">
-            <table className="data-table audit-table">
-              <thead><tr><th>WAKTU</th><th>AKTOR</th><th>AKSI</th><th>TARGET</th><th>ALASAN / DETAIL</th><th /></tr></thead>
-              <tbody>
-                {entries.map(([time, actor, action, target, detail]) => (
-                  <tr key={time}>
-                    <td><code>{time}</code></td><td>{actor}</td><td><span className="audit-action">{action}</span></td>
-                    <td>{target}</td><td className="table-secondary">{detail}</td>
-                    <td>
-                      <button className="row-action" onClick={() => onNotify(`Detail audit ${time} hanya contoh lokal.`)} aria-label="Detail audit">
-                        <ChevronRight size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <aside className="panel privacy-controls">
-          <div className="heading-title"><Shield size={17} /><h2>Mode privasi demo</h2></div>
-          <p>Mode ini hanya mengubah tampilan kontrol, belum menyaring respons API.</p>
-          <button className={`privacy-option ${privacyMode === 'ZONE_LEVEL' ? 'selected' : ''}`} onClick={() => setPrivacyMode('ZONE_LEVEL')}>
-            <span><strong>ZONE_LEVEL</strong><small>Lokasi presisi dibatasi saat tidak ada kondisi keselamatan aktif.</small></span>
-            {privacyMode === 'ZONE_LEVEL' && <CheckCircle2 size={16} />}
-          </button>
-          <button className={`privacy-option ${privacyMode === 'FULL' ? 'selected' : ''}`} onClick={() => setPrivacyMode('FULL')}>
-            <span><strong>FULL · DEMO SAJA</strong><small>Contoh konseptual untuk data sintetis, jangan gunakan pada orang nyata.</small></span>
-            {privacyMode === 'FULL' && <CheckCircle2 size={16} />}
-          </button>
-          <div className="callout-note"><AlertTriangle size={15} /><span>Mode FULL tidak memberikan akses data tambahan pada prototipe ini.</span></div>
-        </aside>
-      </div>
-      <section className="panel privacy-principles">
-        <div className="panel-heading"><div className="heading-title"><Shield size={17} /><h2>Prinsip yang harus dipenuhi sebelum penggunaan nyata</h2></div></div>
-        <div className="principle-grid">
-          <div><CheckCircle2 size={16} /><span><strong>Pemisahan identitas</strong><small>Device ID pseudonim; nama hanya dibuka lewat lapisan akses berperan.</small></span></div>
-          <div><CheckCircle2 size={16} /><span><strong>Akses berbasis peran</strong><small>Pengawas dibatasi area; analis hanya mengakses agregat.</small></span></div>
-          <div><CheckCircle2 size={16} /><span><strong>Break-glass tercatat</strong><small>Akses lokasi presisi mensyaratkan alasan dan audit trail.</small></span></div>
-          <div><CheckCircle2 size={16} /><span><strong>Retensi terbatas</strong><small>Fix mentah memiliki masa simpan yang dapat dikonfigurasi.</small></span></div>
-        </div>
-      </section>
-    </>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={exportEntries}
+            disabled={loadState.status !== 'loaded' || entries.length === 0}
+          >
+            <ArrowDownToLine /> Ekspor CSV
+          </Button>
+        </CardHeader>
+        {loadState.status === 'loading' ? (
+          <CardContent className="p-5 text-sm text-muted-foreground">
+            Memuat audit log...
+          </CardContent>
+        ) : loadState.status === 'error' ? (
+          <CardContent className="p-5 text-sm text-destructive">
+            Audit log tidak tersedia: {loadState.message}
+          </CardContent>
+        ) : entries.length ? (
+          <CardContent className="grid gap-0 px-4 sm:px-5">
+            {entries.map((entry) => (
+              <article
+                className="grid gap-2 border-b border-border py-4 last:border-b-0 md:grid-cols-[minmax(0,1.3fr)_minmax(9rem,0.8fr)_minmax(0,1fr)]"
+                key={entry.id}
+              >
+                <div className="grid gap-1">
+                  <strong className="text-sm font-medium text-foreground">{entry.action}</strong>
+                  <span className="text-sm text-muted-foreground">
+                    {entry.target ?? 'Target tidak dicatat'} · {entry.reason ?? 'Alasan tidak dicatat'}
+                  </span>
+                  <span className="break-all font-mono text-sm text-muted-foreground">
+                    {describeDetail(entry.detail)}
+                  </span>
+                </div>
+                <span className="break-all font-mono text-sm text-muted-foreground">
+                  {entry.actorId ?? 'Actor tidak tercatat'}
+                </span>
+                <time className="text-sm text-muted-foreground" dateTime={entry.timestamp}>
+                  {new Date(entry.timestamp).toLocaleString('id-ID')}
+                </time>
+              </article>
+            ))}
+          </CardContent>
+        ) : (
+          <CardContent className="grid min-h-36 place-content-center justify-items-center gap-2 p-5 text-center">
+            <FileText size={22} className="text-muted-foreground" aria-hidden="true" />
+            <strong className="text-sm font-medium text-foreground">Belum ada audit record</strong>
+            <span className="text-sm text-muted-foreground">
+              Tidak ada catatan pada rentang hasil query.
+            </span>
+          </CardContent>
+        )}
+      </Card>
+
+      <Card className="gap-0">
+        <CardHeader className="border-b border-border p-4 sm:p-5">
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Shield size={18} className="text-muted-foreground" aria-hidden="true" />
+            Batasan akses dan privasi
+          </CardTitle>
+          <CardDescription className="text-sm">
+            UI tidak melewati atau mengganti kebijakan Row Level Security Supabase.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 p-4 text-sm leading-relaxed text-muted-foreground sm:p-5">
+          <p>Data lokasi presisi hanya ditampilkan jika kebijakan RLS mengizinkan akun ini.</p>
+          <p>
+            Skema belum menentukan retensi lokasi, audit otomatis untuk setiap aksi, atau
+            pemetaan actor ke username; dashboard tidak mengarang informasi tersebut.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
   )
 }

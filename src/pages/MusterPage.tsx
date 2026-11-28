@@ -1,122 +1,109 @@
-import { AlertTriangle, CheckCircle2, MapPin, Siren, Shield } from 'lucide-react'
-import { StatusBadge } from '../components/StatusBadge'
-import { statusClass } from '../components/statusConstants'
-import type { Worker } from '../types'
+import { CircleHelp, LogIn, LogOut, Siren } from 'lucide-react'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import type { SafetyEvent, Worker } from '../types'
 
 type Props = {
   workers: Worker[]
-  active: boolean
-  checkedIds: string[]
-  onStart: () => void
-  onEnd: () => void
-  onToggle: (id: string) => void
-  onNotify: (message: string) => void
+  events: SafetyEvent[]
+  loading: boolean
+  dataStatus: 'loading' | 'loaded' | 'error'
 }
 
-export function MusterPage({
-  workers,
-  active,
-  checkedIds,
-  onStart,
-  onEnd,
-  onToggle,
-  onNotify,
-}: Props) {
-  const confirmed = workers.filter((worker) => checkedIds.includes(worker.id))
-  const unconfirmed = workers.filter((worker) => !checkedIds.includes(worker.id))
+export function MusterPage({ workers, events, loading, dataStatus }: Props) {
+  const activeWorkers = workers.filter((worker) => worker.active)
+  const latestCheckInByDevice = new Map<string, SafetyEvent>()
+  events
+    .filter((event) => event.type === 'CHECK_IN' || event.type === 'CHECK_OUT')
+    .sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp))
+    .forEach((event) => {
+      if (!latestCheckInByDevice.has(event.deviceId)) {
+        latestCheckInByDevice.set(event.deviceId, event)
+      }
+    })
+
+  const checkedInCount = activeWorkers.filter(
+    (worker) => worker.deviceId && latestCheckInByDevice.get(worker.deviceId)?.type === 'CHECK_IN',
+  ).length
 
   return (
-    <>
-      <section className={`muster-banner ${active ? 'muster-banner-active' : ''}`}>
-        <div className="muster-banner-icon"><Siren size={22} /></div>
-        <div>
-          <span>LATIHAN EVAKUASI · DATA SINTETIS</span>
-          <h2>{active ? 'Roll-call sedang berlangsung' : 'Roll-call belum dimulai'}</h2>
-          <p>{active ? 'Tandai personel yang sudah dikonfirmasi di titik kumpul.' : 'Mulai latihan lokal untuk mencoba alur konfirmasi personel.'}</p>
-        </div>
-        {!active
-          ? <button className="danger-button" onClick={onStart}><Siren size={15} /> Mulai latihan roll-call</button>
-          : <button className="secondary-button" onClick={onEnd}>Akhiri latihan</button>}
-      </section>
-      <div className="muster-summary">
-        <article className="panel muster-stat">
-          <span>TERKONFIRMASI</span><strong className="text-safe">{confirmed.length}</strong>
-          <small>dari {workers.length} perangkat demo</small>
-          <div className="progress-track"><span style={{ width: `${workers.length ? (confirmed.length / workers.length) * 100 : 0}%` }} /></div>
-        </article>
-        <article className="panel muster-stat">
-          <span>BELUM DIKONFIRMASI</span><strong className="text-warn">{unconfirmed.length}</strong>
-          <small>perlu verifikasi dalam skenario</small>
-          <div className="progress-track progress-warn"><span style={{ width: `${workers.length ? (unconfirmed.length / workers.length) * 100 : 0}%` }} /></div>
-        </article>
-        <article className="panel muster-stat">
-          <span>OFFLINE / TIDAK SEGAR</span>
-          <strong>{workers.filter((worker) => worker.status === 'OFFLINE').length}</strong>
-          <small>tidak dihitung sebagai aman</small>
-          <div className="progress-track progress-muted"><span style={{ width: '14%' }} /></div>
-        </article>
+    <div className="grid gap-4">
+      <div className="grid gap-4 sm:grid-cols-3">
+        {[
+          ['Personel aktif', String(activeWorkers.length)],
+          ['Check-in terbaru', dataStatus === 'loaded' ? String(checkedInCount) : '—'],
+          ['Belum terkonfirmasi', dataStatus === 'loaded' ? String(activeWorkers.length - checkedInCount) : '—'],
+        ].map(([label, value]) => (
+          <Card className="gap-2 p-4 sm:p-5" key={label}>
+            <span className="text-sm text-muted-foreground">{label}</span>
+            <strong className="text-2xl font-semibold text-foreground">{value}</strong>
+          </Card>
+        ))}
       </div>
-      <div className="muster-columns">
-        <section className="panel muster-list">
-          <div className="panel-heading">
-            <div><div className="heading-title"><CheckCircle2 size={17} /><h2>Sudah dikonfirmasi</h2></div><p>{confirmed.length} personel sintetis</p></div>
-            <span className="status-badge status-safe">TITIK KUMPUL A</span>
-          </div>
-          {confirmed.map((worker) => (
-            <MusterPerson key={worker.id} worker={worker} checked onToggle={onToggle} active={active} />
-          ))}
-          {!confirmed.length && <div className="empty-state">Belum ada konfirmasi.</div>}
-        </section>
-        <section className="panel muster-list">
-          <div className="panel-heading">
-            <div><div className="heading-title"><AlertTriangle size={17} /><h2>Belum dikonfirmasi</h2></div><p>{unconfirmed.length} personel sintetis · bukan bukti keberadaan</p></div>
-            <span className="status-badge status-warn">PERLU TINDAK</span>
-          </div>
-          {unconfirmed.map((worker) => (
-            <MusterPerson key={worker.id} worker={worker} checked={false} onToggle={onToggle} active={active} />
-          ))}
-          {!active && <div className="muster-disabled-note">Mulai latihan roll-call untuk mengaktifkan tombol konfirmasi.</div>}
-        </section>
-      </div>
-      <div className="privacy-strip">
-        <Shield size={14} /> Konfirmasi roll-call dalam demo hanya perubahan state lokal. Sistem nyata harus mencatat waktu, aktor, alasan, dan audit trail.
-      </div>
-      <button className="text-button" onClick={() => onNotify('Tidak ada lokasi presisi atau informasi kontak darurat dalam data demo.')}>
-        Tentang batasan data
-      </button>
-    </>
-  )
-}
 
-function MusterPerson({
-  worker,
-  checked,
-  onToggle,
-  active,
-}: {
-  worker: Worker
-  checked: boolean
-  onToggle: (id: string) => void
-  active: boolean
-}) {
-  return (
-    <article className="muster-person">
-      <span className={`person-avatar ${statusClass[worker.status]}`}>
-        {worker.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}
-      </span>
-      <div className="muster-person-copy">
-        <strong>{worker.name}</strong>
-        <span>{worker.company} · {worker.device}</span>
-        <small><MapPin size={12} /> {worker.area} · {worker.lastSeen}</small>
-      </div>
-      {checked ? <span className="confirmed-time"><CheckCircle2 size={14} /> Terkonfirmasi</span> : <StatusBadge status={worker.status} />}
-      <button
-        className={checked ? 'mark-button marked' : 'mark-button'}
-        disabled={!active}
-        onClick={() => onToggle(worker.id)}
-      >
-        {checked ? 'Batalkan' : 'Tandai ditemukan'}
-      </button>
-    </article>
+      <Card className="gap-0 overflow-hidden">
+        <CardHeader className="border-b border-border p-4 sm:p-5">
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Siren size={18} className="text-muted-foreground" aria-hidden="true" />
+            Roll-call dari event perangkat
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Hanya event CHECK_IN dan CHECK_OUT terbaru per perangkat yang dihitung.
+          </p>
+        </CardHeader>
+        {activeWorkers.length ? (
+          <CardContent className="grid gap-0 px-4 sm:px-5">
+            {activeWorkers.map((worker) => {
+              const event = worker.deviceId
+                ? latestCheckInByDevice.get(worker.deviceId)
+                : undefined
+              return (
+                <article
+                  className="grid gap-2 border-b border-border py-4 last:border-b-0 sm:grid-cols-[minmax(0,1.1fr)_minmax(9rem,0.8fr)_minmax(0,1fr)] sm:items-center"
+                  key={worker.id}
+                >
+                  <div className="grid gap-1">
+                    <strong className="text-sm font-medium text-foreground">{worker.fullName}</strong>
+                    <span className="text-sm text-muted-foreground">
+                      {worker.deviceId ?? 'Tidak ada assignment shift aktif'}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                    {event?.type === 'CHECK_IN' ? (
+                      <LogIn size={16} aria-hidden="true" />
+                    ) : event?.type === 'CHECK_OUT' ? (
+                      <LogOut size={16} aria-hidden="true" />
+                    ) : (
+                      <CircleHelp size={16} aria-hidden="true" />
+                    )}
+                    {event?.type === 'CHECK_IN'
+                      ? 'Check-in tercatat'
+                      : event?.type === 'CHECK_OUT'
+                        ? 'Check-out tercatat'
+                        : 'Belum ada konfirmasi'}
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    {event
+                      ? `${event.zoneId ?? 'Lokasi tidak tercatat'} · ${new Date(
+                          event.timestamp,
+                        ).toLocaleString('id-ID')}`
+                      : 'Tidak ada event check-in/out dalam 24 jam terakhir'}
+                  </span>
+                </article>
+              )
+            })}
+          </CardContent>
+        ) : (
+          <CardContent className="grid min-h-40 place-content-center justify-items-center gap-2 p-5 text-center">
+            <CircleHelp size={22} className="text-muted-foreground" aria-hidden="true" />
+            <strong className="text-sm font-medium text-foreground">
+              {loading ? 'Memuat data roll-call...' : 'Belum ada personel aktif'}
+            </strong>
+            <span className="text-sm text-muted-foreground">
+              Tidak ada kehadiran yang dibuat atau dikonfirmasi secara lokal.
+            </span>
+          </CardContent>
+        )}
+      </Card>
+    </div>
   )
 }

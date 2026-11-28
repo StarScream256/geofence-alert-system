@@ -1,126 +1,117 @@
-import { AlertTriangle, CheckCircle2, CircleHelp, ClipboardCheck, FileText, Radio, Settings, Shield, ShieldAlert, Users } from 'lucide-react'
-import { StatusBadge } from '../components/StatusBadge'
-import type { Worker, Zone } from '../types'
-import { statusClass } from '../components/statusConstants'
+import { AlertTriangle, CircleHelp, ShieldAlert } from 'lucide-react'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { getCurrentSafetyStates } from '../data/operational'
+import type { SafetyEvent, Worker } from '../types'
 
 type Props = {
-  zones: Zone[]
   workers: Worker[]
-  selectedZone: string
-  setSelectedZone: (id: string) => void
-  result: 'NOT_CHECKED' | 'NOT_CLEAR' | 'UNCERTAIN' | 'CLEAR'
-  onRun: () => void
-  onNotify: (message: string) => void
+  events: SafetyEvent[]
+  loading: boolean
+  dataStatus: 'loading' | 'loaded' | 'error'
 }
 
-export function ClearancePage({
-  zones,
-  workers,
-  selectedZone,
-  setSelectedZone,
-  result,
-  onRun,
-  onNotify,
-}: Props) {
-  const hazardWorkers = workers.filter((worker) => worker.status === 'BAHAYA')
-  const bufferWorkers = workers.filter((worker) => worker.status === 'PERINGATAN')
-  const staleWorkers = workers.filter((worker) => worker.status === 'OFFLINE' || worker.status === 'PERLU DICEK')
-  const resultLabel =
-    result === 'NOT_CHECKED'
-      ? 'BELUM DIPERIKSA'
-      : result === 'NOT_CLEAR'
-        ? 'BELUM BERSIH'
-        : result === 'UNCERTAIN'
-          ? 'TIDAK PASTI'
-          : 'BERSIH'
+export function ClearancePage({ workers, events, loading, dataStatus }: Props) {
+  const activeWorkers = workers.filter((worker) => worker.active)
+  const states = getCurrentSafetyStates(events)
+  const warningCount = activeWorkers.filter(
+    (worker) => worker.deviceId && states.get(worker.deviceId) === 'WARNING',
+  ).length
+  const dangerCount = activeWorkers.filter(
+    (worker) => worker.deviceId && states.get(worker.deviceId) === 'DANGER',
+  ).length
+
+  const latestEventByDevice = new Map<string, SafetyEvent>()
+  events
+    .filter((event) =>
+      ['ENTER_WARNING', 'ENTER_DANGER', 'EXIT_WARNING', 'EXIT_DANGER'].includes(event.type),
+    )
+    .sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp))
+    .forEach((event) => {
+      if (!latestEventByDevice.has(event.deviceId)) {
+        latestEventByDevice.set(event.deviceId, event)
+      }
+    })
 
   return (
-    <>
-      <div className="clearance-banner">
-        <div className="clearance-banner-icon"><ShieldAlert size={21} /></div>
-        <div>
-          <span>DEMO CLEARANCE · BUKAN OTORISASI PELEDAKAN</span>
-          <h2>Pemeriksaan pembersihan area peledakan</h2>
-          <p>Hasil hanya simulasi lokal dari roster contoh. Ikuti prosedur K3 dan otorisasi lapangan.</p>
-        </div>
-        <span className="sop-tag"><Shield size={14} /> SIMULASI</span>
+    <div className="grid gap-4">
+      <div className="grid gap-4 sm:grid-cols-3">
+        {[
+          ['Personel aktif', String(activeWorkers.length)],
+          ['Peringatan', dataStatus === 'loaded' ? String(warningCount) : '—'],
+          ['Bahaya', dataStatus === 'loaded' ? String(dangerCount) : '—'],
+        ].map(([label, value]) => (
+          <Card className="gap-2 p-4 sm:p-5" key={label}>
+            <span className="text-sm text-muted-foreground">{label}</span>
+            <strong className="text-2xl font-semibold text-foreground">{value}</strong>
+          </Card>
+        ))}
       </div>
-      <div className="clearance-layout">
-        <aside className="panel clearance-config">
-          <div className="panel-heading"><div className="heading-title"><Settings size={17} /><h2>Konfigurasi pemeriksaan</h2></div></div>
-          <label className="form-label">ZONA PELEDAKAN
-            <select value={selectedZone} onChange={(event) => setSelectedZone(event.target.value)}>
-              <option value="">Pilih zona</option>
-              {zones.filter((zone) => zone.kind === 'BLAST').map((zone) => (
-                <option key={zone.id} value={zone.id}>{zone.id} · {zone.name}</option>
-              ))}
-            </select>
-          </label>
-          <div className="config-line"><span>Buffer peringatan</span><strong>30 meter</strong></div>
-          <div className="config-line"><span>Batas usia data</span><strong>30 detik</strong></div>
-          <div className="config-line"><span>Roster simulasi</span><strong>{workers.length} perangkat</strong></div>
-          <button className="primary-button full-width" onClick={onRun}>
-            <ClipboardCheck size={16} /> Jalankan pemeriksaan demo
-          </button>
-          <p className="form-hint">Pemeriksaan ini tidak dapat digunakan untuk keputusan operasional.</p>
-        </aside>
-        <div className="clearance-main">
-          <section className={`clearance-result result-${result.toLowerCase()}`}>
-            <div className="result-symbol">
-              {result === 'NOT_CLEAR'
-                ? <AlertTriangle size={27} />
-                : result === 'UNCERTAIN' || result === 'NOT_CHECKED'
-                  ? <CircleHelp size={27} />
-                  : <CheckCircle2 size={27} />}
-            </div>
-            <div className="result-copy">
-              <span>HASIL PEMERIKSAAN SINTETIS</span>
-              <h2>{resultLabel}</h2>
-              <p>
-                {result === 'NOT_CHECKED'
-                  ? 'Jalankan pemeriksaan untuk merangkum personel di dalam zona, buffer, atau dengan data tidak segar.'
-                  : result === 'NOT_CLEAR'
-                    ? 'Masih ada perangkat sintetis berstatus bahaya di dalam zona.'
-                    : result === 'UNCERTAIN'
-                      ? 'Ada personel dengan data yang tidak cukup segar untuk memastikan statusnya.'
-                      : 'Roster sintetis tidak menunjukkan personel bahaya atau data kedaluwarsa.'}
-              </p>
-            </div>
-            <span className="result-time">DATA DEMO<br />LOKAL</span>
-          </section>
-          <div className="clearance-counters">
-            <div><span>DI DALAM ZONA</span><strong className="text-danger">{hazardWorkers.length}</strong><small>Bahaya sintetis</small></div>
-            <div><span>DI BUFFER</span><strong className="text-warn">{bufferWorkers.length}</strong><small>Peringatan sintetis</small></div>
-            <div><span>DATA TIDAK PASTI</span><strong>{staleWorkers.length}</strong><small>Perlu verifikasi</small></div>
-          </div>
-          <section className="panel clearance-people">
-            <div className="panel-heading">
-              <div>
-                <div className="heading-title"><Users size={17} /><h2>Perangkat yang perlu ditinjau</h2></div>
-                <p>Identitas sintetis · posisi presisi tidak ditampilkan</p>
-              </div>
-              <button className="secondary-button" onClick={() => onNotify('Catatan clearance disimpan hanya di sesi demo ini.')}>
-                <FileText size={14} /> Simpan catatan demo
-              </button>
-            </div>
-            {[...hazardWorkers, ...bufferWorkers, ...staleWorkers].map((worker) => (
-              <div className="clearance-person" key={worker.id}>
-                <span className={`person-avatar ${statusClass[worker.status]}`}>
-                  {worker.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}
-                </span>
-                <div className="clearance-person-info">
-                  <strong>{worker.name} <code>{worker.device}</code></strong>
-                  <span>{worker.role} · {worker.area}</span>
-                </div>
-                <StatusBadge status={worker.status} />
-                <button className="secondary-button" onClick={() => onNotify(`Instruksi verifikasi ${worker.device} hanya dicatat sebagai interaksi demo.`)}>
-                  <Radio size={14} /> Catat tindak lanjut
-                </button>
-              </div>
-            ))}
-          </section>
-        </div>
-      </div>
-    </>
+
+      <Card className="gap-0 overflow-hidden">
+        <CardHeader className="border-b border-border p-4 sm:p-5">
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <ShieldAlert size={18} className="text-muted-foreground" aria-hidden="true" />
+            Clearance dari event terbaru
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Status berdasarkan urutan event geofence per perangkat, bukan inferensi dari roster.
+          </p>
+        </CardHeader>
+        {activeWorkers.length ? (
+          <CardContent className="grid gap-0 px-4 sm:px-5">
+            {activeWorkers.map((worker) => {
+              const status = worker.deviceId ? states.get(worker.deviceId) : undefined
+              const latestEvent = worker.deviceId
+                ? latestEventByDevice.get(worker.deviceId)
+                : undefined
+              return (
+                <article
+                  className="grid gap-2 border-b border-border py-4 last:border-b-0 sm:grid-cols-[minmax(0,1.1fr)_minmax(9rem,0.8fr)_minmax(0,1fr)] sm:items-center"
+                  key={worker.id}
+                >
+                  <div className="grid gap-1">
+                    <strong className="text-sm font-medium text-foreground">{worker.fullName}</strong>
+                    <span className="text-sm text-muted-foreground">
+                      {worker.deviceId ?? 'Tidak ada assignment shift aktif'}
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                    {status === 'DANGER' || status === 'WARNING' ? (
+                      <AlertTriangle size={16} aria-hidden="true" />
+                    ) : (
+                      <CircleHelp size={16} aria-hidden="true" />
+                    )}
+                    {status === 'DANGER'
+                      ? 'Bahaya aktif menurut event'
+                      : status === 'WARNING'
+                        ? 'Peringatan aktif menurut event'
+                        : status === 'SAFE'
+                          ? 'Tidak ada bahaya aktif menurut event'
+                          : 'Belum ada event status'}
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    {latestEvent
+                      ? `${latestEvent.type.replaceAll('_', ' ')} · ${
+                          latestEvent.zoneId ?? 'Zona tidak tercatat'
+                        } · ${new Date(latestEvent.timestamp).toLocaleString('id-ID')}`
+                      : 'Tidak ada event geofence dalam 24 jam terakhir'}
+                  </span>
+                </article>
+              )
+            })}
+          </CardContent>
+        ) : (
+          <CardContent className="grid min-h-40 place-content-center justify-items-center gap-2 p-5 text-center">
+            <CircleHelp size={22} className="text-muted-foreground" aria-hidden="true" />
+            <strong className="text-sm font-medium text-foreground">
+              {loading ? 'Memuat data clearance...' : 'Belum ada personel aktif'}
+            </strong>
+            <span className="text-sm text-muted-foreground">
+              Data worker dan event berasal dari tabel Supabase.
+            </span>
+          </CardContent>
+        )}
+      </Card>
+    </div>
   )
 }

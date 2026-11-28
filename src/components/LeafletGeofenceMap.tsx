@@ -3,56 +3,110 @@ import L from 'leaflet'
 import '@geoman-io/leaflet-geoman-free'
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css'
 import 'leaflet/dist/leaflet.css'
-import type { GeofenceGeometry, Zone } from '../types'
+import type {
+  CurrentPosition,
+  GeofenceGeometry,
+  Position,
+  SafetyEvent,
+  Zone,
+} from '../types'
 
 type Props = {
   zones: Zone[]
+  positions?: CurrentPosition[]
+  events?: SafetyEvent[]
   editable?: boolean
   onDraw?: (geometry: GeofenceGeometry) => void
   onGeometryChange?: (zoneId: string, geometry: GeofenceGeometry) => void
 }
 
-const zoneColors: Record<Zone['severity'], string> = {
-  BAHAYA: '#ff8580',
-  WASPADA: '#ffb84f',
-  AMAN: '#48d5a3',
+function positionFromCoordinates(coordinates: number[]): Position {
+  const longitude = coordinates[0]
+  const latitude = coordinates[1]
+  if (longitude === undefined || latitude === undefined) {
+    throw new Error('Leaflet mengembalikan koordinat yang tidak lengkap.')
+  }
+  return [longitude, latitude]
 }
 
 function polygonGeometry(layer: L.Polygon): GeofenceGeometry | null {
-  const rings = layer.getLatLngs() as L.LatLng[][]
-  const points = rings[0]
-  if (!points || points.length < 3) return null
-
-  const coordinates = points.map(
-    ({ lat, lng }) => [lng, lat] as [longitude: number, latitude: number],
-  )
-  const first = coordinates[0]
-  const last = coordinates[coordinates.length - 1]
-  if (!first || !last) return null
-
-  if (first[0] !== last[0] || first[1] !== last[1]) {
-    coordinates.push([first[0], first[1]])
+  const geometry = layer.toGeoJSON().geometry
+  if (geometry.type === 'Polygon') {
+    return {
+      type: 'Polygon',
+      coordinates: geometry.coordinates.map((ring) =>
+        ring.map(positionFromCoordinates),
+      ),
+    }
   }
 
-  return { type: 'Polygon', coordinates: [coordinates] }
+  if (geometry.type === 'MultiPolygon') {
+    return {
+      type: 'MultiPolygon',
+      coordinates: geometry.coordinates.map((polygon) =>
+        polygon.map((ring) =>
+          ring.map(positionFromCoordinates),
+        ),
+      ),
+    }
+  }
+
+  return null
 }
 
-function polygonLatLngs(geometry: GeofenceGeometry): L.LatLngExpression[] {
-  const ring = geometry.coordinates[0] ?? []
-  const openRing =
+function toLatLngRing(ring: Position[]): L.LatLngExpression[] {
+  const closed =
     ring.length > 1 &&
     ring[0]?.[0] === ring[ring.length - 1]?.[0] &&
     ring[0]?.[1] === ring[ring.length - 1]?.[1]
       ? ring.slice(0, -1)
       : ring
 
-  return openRing.map(
-    ([longitude, latitude]) => [latitude, longitude] as L.LatLngTuple,
-  )
+  return closed.map(([longitude, latitude]) => [latitude, longitude] as L.LatLngTuple)
+}
+
+function polygonLatLngs(
+  geometry: GeofenceGeometry,
+): L.LatLngExpression[] | L.LatLngExpression[][] | L.LatLngExpression[][][] {
+  if (geometry.type === 'Polygon') {
+    return geometry.coordinates.map(toLatLngRing)
+  }
+
+  return geometry.coordinates.map((polygon) => polygon.map(toLatLngRing))
+}
+
+function zoneStyle(zone: Zone): L.PathOptions {
+  const severity = zone.severity?.toUpperCase()
+  const kind = zone.kind.toUpperCase()
+  const color =
+    severity === 'BAHAYA' || severity === 'DANGER' || severity === 'HIGH'
+      ? '#a4c5ff'
+      : severity === 'WASPADA' || severity === 'WARNING' || severity === 'MEDIUM'
+        ? '#7898bc'
+        : kind === 'SITE' || kind === 'MUSTER' || kind === 'REST'
+          ? '#526c87'
+          : '#c1d4e8'
+
+  return {
+    color,
+    fillColor: color,
+    fillOpacity: zone.status === 'ACTIVE' ? 0.18 : 0.06,
+    weight: kind === 'SITE' ? 3 : 2,
+    dashArray: zone.status === 'DRAFT' || zone.status === 'ARCHIVED' ? '6 5' : undefined,
+  }
+}
+
+function eventColor(type: string): string {
+  const normalized = type.toUpperCase()
+  if (normalized.includes('DANGER')) return '#a4c5ff'
+  if (normalized.includes('WARNING')) return '#7898bc'
+  return '#526c87'
 }
 
 export function LeafletGeofenceMap({
   zones,
+  positions = [],
+  events = [],
   editable = false,
   onDraw,
   onGeometryChange,
@@ -61,7 +115,9 @@ export function LeafletGeofenceMap({
   const mapRef = useRef<L.Map | null>(null)
   const savedLayersRef = useRef<L.FeatureGroup | null>(null)
   const draftLayersRef = useRef<L.FeatureGroup | null>(null)
+  const liveLayersRef = useRef<L.FeatureGroup | null>(null)
   const zoneIdsRef = useRef(new WeakMap<L.Layer, string>())
+  const didInitialFitRef = useRef(false)
   const onDrawRef = useRef(onDraw)
   const onGeometryChangeRef = useRef(onGeometryChange)
 
@@ -75,7 +131,7 @@ export function LeafletGeofenceMap({
     const map = L.map(container, {
       zoomControl: true,
       attributionControl: true,
-    }).setView([-2.5489, 118.0149], 5)
+    }).setView([0, 0], 2)
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -85,10 +141,12 @@ export function LeafletGeofenceMap({
 
     const savedLayers = L.featureGroup().addTo(map)
     const draftLayers = L.featureGroup().addTo(map)
+    const liveLayers = L.featureGroup().addTo(map)
 
     mapRef.current = map
     savedLayersRef.current = savedLayers
     draftLayersRef.current = draftLayers
+    liveLayersRef.current = liveLayers
 
     if (editable) {
       map.pm.addControls({
@@ -124,6 +182,7 @@ export function LeafletGeofenceMap({
       mapRef.current = null
       savedLayersRef.current = null
       draftLayersRef.current = null
+      liveLayersRef.current = null
     }
   }, [editable])
 
@@ -131,24 +190,18 @@ export function LeafletGeofenceMap({
     const map = mapRef.current
     const savedLayers = savedLayersRef.current
     const draftLayers = draftLayersRef.current
-    if (!map || !savedLayers || !draftLayers) return
+    const liveLayers = liveLayersRef.current
+    if (!map || !savedLayers || !draftLayers || !liveLayers) return
 
     savedLayers.clearLayers()
     draftLayers.clearLayers()
+    liveLayers.clearLayers()
     zoneIdsRef.current = new WeakMap<L.Layer, string>()
 
     const bounds = L.latLngBounds([])
     zones.forEach((zone) => {
-      if (!zone.geometry) return
-
-      const layer = L.polygon(polygonLatLngs(zone.geometry), {
-        color: zoneColors[zone.severity],
-        fillColor: zoneColors[zone.severity],
-        fillOpacity: 0.18,
-        weight: 2,
-      })
-
-      layer.bindTooltip(zone.name, { sticky: true })
+      const layer = L.polygon(polygonLatLngs(zone.geometry), zoneStyle(zone))
+      layer.bindTooltip(`${zone.kind} · ${zone.id}`, { sticky: true })
       zoneIdsRef.current.set(layer, zone.id)
       if (editable) {
         layer.on('pm:update', () => {
@@ -162,10 +215,41 @@ export function LeafletGeofenceMap({
       bounds.extend(layer.getBounds())
     })
 
-    if (bounds.isValid()) {
+    positions.forEach((position) => {
+      const [longitude, latitude] = position.geometry.coordinates
+      const marker = L.circleMarker([latitude, longitude], {
+        radius: 7,
+        color: '#dce5ee',
+        weight: 2,
+        fillColor: '#7898bc',
+        fillOpacity: 0.9,
+      }).bindTooltip(
+        `${position.fullName} · ${position.deviceId} · ±${Math.round(position.accuracy)} m`,
+        { direction: 'top' },
+      )
+      liveLayers.addLayer(marker)
+      bounds.extend([latitude, longitude])
+    })
+
+    events.forEach((event) => {
+      if (!event.geometry || event.type === 'CHECK_IN' || event.type === 'CHECK_OUT') return
+      const [longitude, latitude] = event.geometry.coordinates
+      const marker = L.circleMarker([latitude, longitude], {
+        radius: 5,
+        color: eventColor(event.type),
+        weight: 1,
+        fillColor: eventColor(event.type),
+        fillOpacity: 0.85,
+      }).bindTooltip(`${event.type} · ${event.zoneId ?? event.deviceId}`, { direction: 'top' })
+      liveLayers.addLayer(marker)
+      bounds.extend([latitude, longitude])
+    })
+
+    if (!didInitialFitRef.current && bounds.isValid()) {
       map.fitBounds(bounds, { padding: [28, 28], maxZoom: 16 })
+      didInitialFitRef.current = true
     }
-  }, [zones, editable])
+  }, [zones, positions, events, editable])
 
   return (
     <div

@@ -32,6 +32,19 @@ const zoneKinds = [
   'CABIN',
 ]
 
+function getErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) return error.message
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message
+  }
+  return fallback
+}
+
 export function ZonesPage({
   zones,
   dataStatus,
@@ -93,7 +106,7 @@ export function ZonesPage({
       setDraftSeverity('WASPADA')
     } catch (error) {
       console.error(`Gagal mempublikasikan zona ${id}.`, error)
-      onNotify(error instanceof Error ? error.message : 'Zona gagal dipublikasikan.')
+      onNotify(getErrorMessage(error, 'Zona gagal dipublikasikan.'))
     } finally {
       setSaving(false)
     }
@@ -114,7 +127,7 @@ export function ZonesPage({
       }
     } catch (error) {
       console.error('Gagal mempublikasikan perubahan geometri zona.', error)
-      onNotify(error instanceof Error ? error.message : 'Perubahan zona gagal dipublikasikan.')
+      onNotify(getErrorMessage(error, 'Perubahan zona gagal dipublikasikan.'))
     } finally {
       setSaving(false)
     }
@@ -131,7 +144,7 @@ export function ZonesPage({
       })
     } catch (error) {
       console.error(`Gagal mengarsipkan zona ${zoneId}.`, error)
-      onNotify(error instanceof Error ? error.message : 'Zona gagal diarsipkan.')
+      onNotify(getErrorMessage(error, 'Zona gagal diarsipkan.'))
     } finally {
       setSaving(false)
     }
@@ -152,13 +165,14 @@ export function ZonesPage({
           </span>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={onRefresh} disabled={dataStatus === 'loading' || saving}>
+          <Button variant="outline" className="text-secondary-foreground!" onClick={onRefresh} disabled={dataStatus === 'loading' || saving}>
             Perbarui data
           </Button>
           <Button
             variant="outline"
+            className="text-secondary-foreground!"
             onClick={() => void saveGeometryChanges()}
-            disabled={!hasGeometryChanges || saving}
+            disabled={dataStatus !== 'loaded' || !hasGeometryChanges || saving}
           >
             <Save /> Publikasikan perubahan peta
           </Button>
@@ -183,9 +197,22 @@ export function ZonesPage({
             onDraw={setDraftGeometry}
             onGeometryChange={updateGeometry}
           />
+          {dataStatus === 'loaded' && zones.length === 0 && (
+            <div className="pointer-events-none absolute inset-0 z-[1000] grid place-items-center p-4">
+              <div className="max-w-md rounded-lg border border-border bg-background/95 p-4 text-center shadow-lg">
+                <strong className="text-sm font-medium text-foreground">
+                  Tidak ada polygon yang dapat ditampilkan
+                </strong>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Jika zona sudah ada di database, periksa policy SELECT RLS akun ini dan
+                  dukungan PostgREST GeoJSON.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
         <CardContent className="grid gap-4 border-t border-border p-4 sm:p-5">
-          <div className="grid gap-3 md:grid-cols-[minmax(12rem,1.3fr)_minmax(10rem,1fr)_minmax(10rem,1fr)_minmax(8rem,0.7fr)_auto] md:items-end">
+          <div className="grid gap-3 md:grid-cols-5 md:items-end">
             <label className="grid gap-2 text-sm text-muted-foreground">
               ID zona
               <input
@@ -225,8 +252,9 @@ export function ZonesPage({
                 onChange={(event) => setWarnBufferM(event.target.value)}
               />
             </label>
-            <Button onClick={() => void saveDraftPolygon()} disabled={!draftGeometry || saving}>
-              <Save /> Publikasikan zona
+            <Button variant="default" className="rounded-md m-0" size="lg" onClick={() => void saveDraftPolygon()} disabled={dataStatus !== 'loaded' || !draftGeometry || saving}>
+              <Save className="text-secondary" />
+              <p className="text-secondary font-semibold">Publikasikan zona</p>
             </Button>
           </div>
           <p className="text-sm leading-relaxed text-muted-foreground">
@@ -289,7 +317,7 @@ export function ZonesPage({
                     size="sm"
                     className="ml-auto"
                     onClick={() => void archive(zone.id)}
-                    disabled={saving}
+                    disabled={dataStatus !== 'loaded' || saving}
                   >
                     <Archive /> Arsipkan
                   </Button>
@@ -303,7 +331,7 @@ export function ZonesPage({
         )}
         {dataStatus === 'error' && (
           <Card className="p-5 text-sm text-muted-foreground">
-            Zona tidak tersedia. Periksa akses SELECT/RLS pada zona dan fungsi GeoJSON.
+            Zona tidak tersedia. Periksa akses SELECT/RLS pada public.zone dan dukungan PostgREST GeoJSON.
           </Card>
         )}
         {dataStatus === 'loaded' && zones.length === 0 && (
@@ -311,7 +339,7 @@ export function ZonesPage({
             <Shield size={22} className="text-muted-foreground" aria-hidden="true" />
             <strong className="text-sm font-medium text-foreground">Belum ada zona tersimpan</strong>
             <span className="text-sm text-muted-foreground">
-              Gambar polygon dan publikasikan untuk membuat zona pertama.
+              Jika zona sudah ada di database, periksa akses SELECT/RLS akun ini.
             </span>
           </Card>
         )}

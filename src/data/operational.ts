@@ -29,12 +29,12 @@ function isPosition(value: unknown): value is Position {
   )
 }
 
-function parseGeometry(value: Json | null): unknown {
+function parseGeometry(value: unknown): unknown {
   if (typeof value === 'string') return JSON.parse(value) as unknown
   return value
 }
 
-function parseZoneGeometry(value: Json | null, zoneId: string): GeofenceGeometry {
+function parseZoneGeometry(value: unknown, zoneId: string): GeofenceGeometry {
   const parsed = parseGeometry(value)
   if (typeof parsed !== 'object' || parsed === null) {
     throw new Error(`Zona ${zoneId} mengembalikan geometri yang tidak valid.`)
@@ -105,21 +105,54 @@ function parseZoneStatus(value: string, zoneId: string): ZoneStatus {
   throw new Error(`Zona ${zoneId} memiliki status yang tidak dikenal: ${value}.`)
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export async function fetchZones(): Promise<Zone[]> {
-  const { data, error } = await supabase.rpc('get_zones_geojson')
+  const { data, error } = await supabase
+    .from('zone')
+    .select('id, version, kind, severity, warn_buffer_m, geom, valid_from, valid_to, status')
+    .order('updated_at', { ascending: false })
+    .geojson()
   if (error) throw error
 
-  return data.map((row) => ({
-    id: row.id,
-    kind: row.kind,
-    severity: row.severity,
-    status: parseZoneStatus(row.status, row.id),
-    version: row.version,
-    warnBufferM: row.warn_buffer_m,
-    validFrom: row.valid_from,
-    validTo: row.valid_to,
-    geometry: parseZoneGeometry(row.geometry, row.id),
-  }))
+  if (!isRecord(data) || !Array.isArray(data.features)) {
+    throw new Error('Supabase tidak mengembalikan GeoJSON FeatureCollection untuk public.zone.')
+  }
+
+  return data.features.map((feature, index) => {
+    if (!isRecord(feature) || !isRecord(feature.properties)) {
+      throw new Error(`Feature zona ke-${index + 1} tidak memiliki properties yang valid.`)
+    }
+
+    const properties = feature.properties
+    const zoneId = properties.id
+    if (
+      typeof zoneId !== 'string' ||
+      typeof properties.kind !== 'string' ||
+      typeof properties.status !== 'string' ||
+      typeof properties.version !== 'number' ||
+      typeof properties.warn_buffer_m !== 'number' ||
+      (properties.severity !== null && typeof properties.severity !== 'string') ||
+      (properties.valid_from !== null && typeof properties.valid_from !== 'string') ||
+      (properties.valid_to !== null && typeof properties.valid_to !== 'string')
+    ) {
+      throw new Error(`Properties zona ke-${index + 1} tidak sesuai dengan skema public.zone.`)
+    }
+
+    return {
+      id: zoneId,
+      kind: properties.kind,
+      severity: properties.severity,
+      status: parseZoneStatus(properties.status, zoneId),
+      version: properties.version,
+      warnBufferM: properties.warn_buffer_m,
+      validFrom: properties.valid_from,
+      validTo: properties.valid_to,
+      geometry: parseZoneGeometry(feature.geometry, zoneId),
+    }
+  })
 }
 
 export async function fetchActiveAssignments(): Promise<ActiveAssignment[]> {
@@ -296,7 +329,13 @@ export async function fetchOperationalSnapshot(): Promise<OperationalSnapshot> {
     label: string,
   ): Value[] => {
     if (result.status === 'fulfilled') return result.value
-    const detail = result.reason instanceof Error ? result.reason.message : String(result.reason)
+    const reason = result.reason
+    const detail =
+      reason instanceof Error
+        ? reason.message
+        : isRecord(reason) && typeof reason.message === 'string'
+          ? reason.message
+          : String(reason)
     resourceErrors[resource] = detail
     errors.push(`${label}: ${detail}`)
     return []

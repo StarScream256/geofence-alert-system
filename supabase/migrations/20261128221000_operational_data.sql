@@ -22,7 +22,7 @@ as $$
     z.kind,
     z.severity,
     z.warn_buffer_m,
-    public.st_asgeojson(z.geom)::jsonb,
+    st_asgeojson(z.geom)::jsonb,
     z.valid_from,
     z.valid_to,
     z.status,
@@ -66,7 +66,7 @@ as $$
     d.zones_version_synced,
     d.state,
     f.ts,
-    public.st_asgeojson(f.geom)::jsonb,
+    st_asgeojson(f.geom)::jsonb,
     f.acc
   from public.fix_log as f
   join public.assignment as a
@@ -110,7 +110,7 @@ as $$
     e.zone_id,
     e.zone_version,
     e.ts,
-    case when e.geom is null then null else public.st_asgeojson(e.geom)::jsonb end,
+    case when e.geom is null then null else st_asgeojson(e.geom)::jsonb end,
     e.acc,
     e.device_state,
     e.battery,
@@ -135,7 +135,7 @@ set search_path = public, extensions, pg_temp
 as $$
 declare
   current_zone public.zone%rowtype;
-  next_geometry public.geometry(MultiPolygon, 4326);
+  next_geometry public.zone.geom%type;
   next_version integer;
 begin
   if p_id is null or btrim(p_id) = '' then
@@ -164,13 +164,13 @@ begin
     raise exception 'Zone geometry is required.';
   end if;
 
-  next_geometry := public.st_multi(
-    public.st_setsrid(public.st_geomfromgeojson(p_geometry::text), 4326)
+  next_geometry := st_multi(
+    st_setsrid(st_geomfromgeojson(p_geometry::text), 4326)
   );
 
-  if public.st_geometrytype(next_geometry) <> 'ST_MultiPolygon'
-    or public.st_srid(next_geometry) <> 4326
-    or not public.st_isvalid(next_geometry) then
+  if st_geometrytype(next_geometry) <> 'ST_MultiPolygon'
+    or st_srid(next_geometry) <> 4326
+    or not st_isvalid(next_geometry) then
     raise exception 'Zone geometry must be a valid MultiPolygon in SRID 4326.';
   end if;
 
@@ -273,7 +273,7 @@ begin
   end if;
 
   if current_zone.status = 'ACTIVE' then
-    insert into public.zone_history (
+    insert into public.zone_history as history (
       zone_id, version, kind, severity, warn_buffer_m, geom,
       valid_from, valid_to, status
     )

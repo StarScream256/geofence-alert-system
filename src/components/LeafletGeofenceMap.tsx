@@ -183,6 +183,7 @@ export function LeafletGeofenceMap({
       savedLayersRef.current = null
       draftLayersRef.current = null
       liveLayersRef.current = null
+      didInitialFitRef.current = false
     }
   }, [editable])
 
@@ -246,6 +247,7 @@ export function LeafletGeofenceMap({
     })
 
     if (!didInitialFitRef.current && bounds.isValid()) {
+      map.invalidateSize({ pan: false })
       map.fitBounds(bounds, { padding: [28, 28], maxZoom: 16 })
       didInitialFitRef.current = true
     }

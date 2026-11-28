@@ -34,8 +34,10 @@ Sebelum menjalankan dashboard dengan data operasional, tinjau dan terapkan
 [`supabase/migrations/20261128221000_operational_data.sql`](./supabase/migrations/20261128221000_operational_data.sql)
 melalui alur migrasi Supabase yang berwenang. Migrasi menyediakan:
 
-- Fungsi `SECURITY INVOKER` untuk mengambil GeoJSON zona, fix terbaru, dan event 24 jam
-  terakhir. Fungsi tetap tunduk pada hak akses dan RLS tabel dasarnya.
+- Fungsi `SECURITY INVOKER` untuk mengambil fix terbaru dan event 24 jam terakhir; fungsi
+  tetap tunduk pada hak akses dan RLS tabel dasarnya.
+- Zona dibaca langsung dari `public.zone` dengan representasi PostgREST
+  `application/geo+json`, lalu FeatureCollection divalidasi sebelum polygon dirender.
 - Fungsi `publish_zone` untuk menyimpan geometri MultiPolygon dan versi publikasi ke
   `zone_history` secara transaksional.
 - Fungsi `archive_zone` untuk mengarsipkan zona tanpa menghapus riwayat.
@@ -62,6 +64,9 @@ sebelum menerapkannya.
   assignment yang sedang berlaku. Koordinat Point memakai urutan longitude, latitude.
 - Geofence membaca `public.zone`, termasuk zona `SITE` sebagai batas area. Publikasi zona
   menyimpan versi ke `public.zone_history`; pengarsipan tidak menghapus record.
+- Buat dan ubah zona menggunakan `publish_zone`; aksi hapus berupa arsip (`archive_zone`)
+  agar versi dan referensi event lama tetap terjaga. Operasi tulis memerlukan migration dan
+  kebijakan `INSERT`/`UPDATE` yang sesuai di Supabase.
 - Clearance dan roll-call merangkum event terbaru dari `public.event`. Roster tanpa event
   tidak dianggap sebagai bukti aman atau hadir.
 - Dashboard berlangganan perubahan `event`, `fix_log`, `assignment`, `device`, `zone`, dan

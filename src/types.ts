@@ -54,7 +54,7 @@ export type Zone = {
   geometry: GeofenceGeometry
 }
 
-export type Device = {
+export interface Device {
   id: string
   battery: number | null
   lastSeen: string | null
@@ -122,4 +122,14 @@ export type OperationalSnapshot = {
     Record<'zones' | 'assignments' | 'devices' | 'positions' | 'events', string>
   >
   errors: string[]
+}
+
+export type ConfirmDialogProps = {
+  open: boolean
+  title: string
+  description: string
+  confirmLabel?: string
+  loading?: boolean
+  onConfirm: () => void
+  onCancel: () => void
 }

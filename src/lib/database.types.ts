@@ -24,7 +24,7 @@ export type WorkerRow = {
   updated_at: string
 }
 
-type DeviceRow = {
+export type DeviceRow = {
   id: string
   secret_hash: string | null
   battery: number | null
@@ -35,7 +35,7 @@ type DeviceRow = {
   updated_at: string
 }
 
-type AssignmentRow = {
+export type AssignmentRow = {
   id: string
   device_id: string
   worker_id: string
@@ -45,7 +45,7 @@ type AssignmentRow = {
   created_at: string
 }
 
-type ZoneRow = {
+export type ZoneRow = {
   id: string
   version: number
   kind: string
@@ -59,7 +59,7 @@ type ZoneRow = {
   updated_at: string
 }
 
-type ZoneHistoryRow = {
+export type ZoneHistoryRow = {
   zone_id: string
   version: number
   kind: string
@@ -73,7 +73,7 @@ type ZoneHistoryRow = {
   changed_at: string
 }
 
-type EventRow = {
+export type EventRow = {
   event_id: string
   device_id: string
   seq: number
@@ -88,14 +88,14 @@ type EventRow = {
   received_at: string
 }
 
-type FixLogRow = {
+export type FixLogRow = {
   device_id: string
   ts: string
   geom: unknown
   acc: number
 }
 
-type AuditLogRow = {
+export type AuditLogRow = {
   id: number
   ts: string
   actor: string | null
@@ -105,7 +105,7 @@ type AuditLogRow = {
   reason: string | null
 }
 
-type ProfileRow = {
+export type ProfileRow = {
   id: string
   username: string
   role: string

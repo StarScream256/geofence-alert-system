@@ -37,8 +37,14 @@ import {
   fetchWorkers,
   updateWorker,
 } from './data/workers'
+import { fetchDevices } from './data/devices'
 import type { WorkerStatusFilter } from './pages/PresencePage'
-import type { OperationalSnapshot, PageKey, Worker } from './types'
+import type {
+  Device,
+  OperationalSnapshot,
+  PageKey,
+  Worker,
+} from './types'
 
 const titleByPage: Record<PageKey, { title: string; subtitle: string }> = {
   overview: {
@@ -84,6 +90,11 @@ type WorkerLoadState =
   | { status: 'loaded'; workers: Worker[] }
   | { status: 'error'; message: string }
 
+type DeviceLoadState =
+  | { status: 'loading' }
+  | { status: 'loaded'; devices: Device[] }
+  | { status: 'error'; message: string }
+
 type OperationalLoadState =
   | { status: 'loading' }
   | { status: 'loaded'; snapshot: OperationalSnapshot }
@@ -109,7 +120,9 @@ function App() {
   const [authLoading, setAuthLoading] = useState(true)
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession)
       setAuthLoading(false)
     })
@@ -120,6 +133,7 @@ function App() {
   const signOut = async () => {
     try {
       const { error } = await supabase.auth.signOut()
+
       if (error) {
         console.error('Gagal mengakhiri sesi Supabase.', error)
         toast.error(`Gagal keluar: ${error.message}`)
@@ -127,7 +141,9 @@ function App() {
     } catch (error) {
       console.error('Gagal mengakhiri sesi Supabase.', error)
       toast.error(
-        error instanceof Error ? `Gagal keluar: ${error.message}` : 'Gagal keluar dari akun.',
+        error instanceof Error
+          ? `Gagal keluar: ${error.message}`
+          : 'Gagal keluar dari akun.',
       )
     }
   }
@@ -145,9 +161,7 @@ function App() {
 
   if (!session) return <LoginPage />
 
-  return (
-    <Dashboard session={session} onSignOut={signOut} />
-  )
+  return <Dashboard session={session} onSignOut={signOut} />
 }
 
 function Dashboard({
@@ -160,27 +174,56 @@ function Dashboard({
   const [activePage, setActivePage] = useState<PageKey>('overview')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [workerLoad, setWorkerLoad] = useState<WorkerLoadState>({ status: 'loading' })
+
+  const [workerLoad, setWorkerLoad] = useState<WorkerLoadState>({
+    status: 'loading',
+  })
   const [workerReloadKey, setWorkerReloadKey] = useState(0)
-  const [operationalLoad, setOperationalLoad] = useState<OperationalLoadState>({ status: 'loading' })
+
+  const [deviceLoad, setDeviceLoad] = useState<DeviceLoadState>({
+    status: 'loading',
+  })
+  const [deviceReloadKey, setDeviceReloadKey] = useState(0)
+
+  const [operationalLoad, setOperationalLoad] =
+    useState<OperationalLoadState>({ status: 'loading' })
   const [operationalReloadKey, setOperationalReloadKey] = useState(0)
-  const [realtimeStatus, setRealtimeStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
+
+  const [realtimeStatus, setRealtimeStatus] = useState<
+    'connecting' | 'connected' | 'error'
+  >('connecting')
+
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<WorkerStatusFilter>('SEMUA')
+  const [statusFilter, setStatusFilter] =
+    useState<WorkerStatusFilter>('SEMUA')
+
   const userEmail = session.user.email ?? 'Pengguna'
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // Fetch workers
   useEffect(() => {
     let active = true
 
     void fetchWorkers()
       .then((loadedWorkers) => {
-        if (active) setWorkerLoad({ status: 'loaded', workers: loadedWorkers })
+        if (active) {
+          setWorkerLoad({
+            status: 'loaded',
+            workers: loadedWorkers,
+          })
+        }
       })
       .catch((error: unknown) => {
         if (!active) return
-        console.error('Gagal memuat personel dari tabel public.worker.', error)
-        const message = 'Data personel gagal dimuat dari public.worker. Periksa koneksi Supabase dan kebijakan SELECT/RLS.'
+
+        console.error(
+          'Gagal memuat personel dari tabel public.worker.',
+          error,
+        )
+
+        const message =
+          'Data personel gagal dimuat dari public.worker. Periksa koneksi Supabase dan kebijakan SELECT/RLS.'
+
         setWorkerLoad({ status: 'error', message })
         toast.error(message)
       })
@@ -190,26 +233,112 @@ function Dashboard({
     }
   }, [workerReloadKey])
 
+  // Fetch devices secara terpisah dari operationalSnapshot
+  useEffect(() => {
+    let active = true
+
+    void fetchDevices()
+      .then((loadedDevices) => {
+        if (!active) return
+
+        setDeviceLoad({
+          status: 'loaded',
+          devices: loadedDevices,
+        })
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+
+        console.error('Gagal memuat perangkat dari public.device.', error)
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Gagal memuat data perangkat dari public.device.'
+
+        setDeviceLoad({
+          status: 'error',
+          message,
+        })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [deviceReloadKey])
+
+  // Refresh devices dan tunggu sampai data terbaru diterima
+  const refreshDevices = async (): Promise<void> => {
+    setDeviceLoad((current) => ({
+      status: 'loading',
+      ...(current.status === 'loaded'
+        ? { previousDevices: current.devices }
+        : {}),
+    }) as DeviceLoadState)
+
+    try {
+      const loadedDevices = await fetchDevices()
+
+      setDeviceLoad({
+        status: 'loaded',
+        devices: loadedDevices,
+      })
+    } catch (error) {
+      console.error('Gagal memperbarui daftar perangkat.', error)
+
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui daftar perangkat.'
+
+      setDeviceLoad({
+        status: 'error',
+        message,
+      })
+
+      throw error
+    }
+  }
+
+  // Fetch operational snapshot untuk data selain daftar perangkat di DevicesPage
   useEffect(() => {
     let active = true
 
     void fetchOperationalSnapshot()
       .then((snapshot) => {
         if (!active) return
+
         if (snapshot.errors.length) {
-          console.error('Beberapa sumber data operasional gagal dimuat.', snapshot.errors)
+          console.error(
+            'Beberapa sumber data operasional gagal dimuat.',
+            snapshot.errors,
+          )
+
           toast.error(
             'Sebagian data tidak tersedia: ' + snapshot.errors.join(' · '),
           )
         }
-        setOperationalLoad({ status: 'loaded', snapshot })
+
+        setOperationalLoad({
+          status: 'loaded',
+          snapshot,
+        })
       })
       .catch((error: unknown) => {
         if (!active) return
+
         console.error('Gagal memuat data operasional Supabase.', error)
+
         const message =
-          error instanceof Error ? error.message : 'Gagal memuat data operasional Supabase.'
-        setOperationalLoad({ status: 'error', message })
+          error instanceof Error
+            ? error.message
+            : 'Gagal memuat data operasional Supabase.'
+
+        setOperationalLoad({
+          status: 'error',
+          message,
+        })
+
         toast.error(message)
       })
 
@@ -218,46 +347,95 @@ function Dashboard({
     }
   }, [operationalReloadKey])
 
+  // Supabase Realtime
   useEffect(() => {
-    const scheduleRefresh = (refreshWorkers: boolean) => {
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
+    const scheduleRefresh = (
+      refreshWorkers: boolean,
+      refreshDeviceList = false,
+    ) => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current)
+      }
+
       refreshTimerRef.current = setTimeout(() => {
         setOperationalReloadKey((key) => key + 1)
-        if (refreshWorkers) setWorkerReloadKey((key) => key + 1)
+
+        if (refreshWorkers) {
+          setWorkerReloadKey((key) => key + 1)
+        }
+
+        if (refreshDeviceList) {
+          setDeviceReloadKey((key) => key + 1)
+        }
       }, 750)
     }
 
     const channel = supabase
       .channel('safezone-operational-updates')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event' }, () => scheduleRefresh(false))
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'fix_log' }, () => scheduleRefresh(false))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment' }, () => scheduleRefresh(false))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'device' }, () => scheduleRefresh(false))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'zone' }, () => scheduleRefresh(false))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'worker' }, () => scheduleRefresh(true))
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event' },
+        () => scheduleRefresh(false),
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'fix_log' },
+        () => scheduleRefresh(false),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'assignment' },
+        () => scheduleRefresh(false),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'device' },
+        () => scheduleRefresh(false, true),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'zone' },
+        () => scheduleRefresh(false),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'worker' },
+        () => scheduleRefresh(true),
+      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setRealtimeStatus('connected')
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        } else if (
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
           setRealtimeStatus('error')
           console.error(`Realtime Supabase tidak tersedia: ${status}.`)
         }
       })
 
     return () => {
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current)
+      }
+
       void supabase.removeChannel(channel)
     }
   }, [])
 
   const operationalSnapshot =
-    operationalLoad.status === 'loaded' ? operationalLoad.snapshot : emptyOperationalSnapshot
+    operationalLoad.status === 'loaded'
+      ? operationalLoad.snapshot
+      : emptyOperationalSnapshot
+
   const operationalDataStatus =
     operationalLoad.status === 'loading'
       ? 'loading'
-      : operationalLoad.status === 'error' || operationalSnapshot.errors.length > 0
+      : operationalLoad.status === 'error' ||
+          operationalSnapshot.errors.length > 0
         ? 'error'
         : 'loaded'
+
   const connectionStatus =
     operationalDataStatus !== 'loaded'
       ? operationalDataStatus
@@ -266,44 +444,67 @@ function Dashboard({
         : realtimeStatus === 'connecting'
           ? 'loading'
           : 'loaded'
+
   const getResourceStatus = (
     resource: keyof OperationalSnapshot['resourceErrors'],
   ): 'loading' | 'loaded' | 'error' =>
     operationalLoad.status === 'loading'
       ? 'loading'
-      : operationalLoad.status === 'error' || operationalSnapshot.resourceErrors[resource]
+      : operationalLoad.status === 'error' ||
+          operationalSnapshot.resourceErrors[resource]
         ? 'error'
         : 'loaded'
+
   const zoneDataStatus = getResourceStatus('zones')
   const positionDataStatus = getResourceStatus('positions')
   const eventDataStatus = getResourceStatus('events')
-  const deviceDataStatus = getResourceStatus('devices')
   const assignmentDataStatus = getResourceStatus('assignments')
+
   const mapDataStatus =
-    zoneDataStatus === 'loading' || positionDataStatus === 'loading' || eventDataStatus === 'loading'
+    zoneDataStatus === 'loading' ||
+    positionDataStatus === 'loading' ||
+    eventDataStatus === 'loading'
       ? 'loading'
-      : zoneDataStatus === 'error' || positionDataStatus === 'error' || eventDataStatus === 'error'
+      : zoneDataStatus === 'error' ||
+          positionDataStatus === 'error' ||
+          eventDataStatus === 'error'
         ? 'error'
         : 'loaded'
+
   const safetyDataStatus =
     workerLoad.status === 'loading' || eventDataStatus === 'loading'
       ? 'loading'
       : workerLoad.status === 'error' || eventDataStatus === 'error'
         ? 'error'
         : 'loaded'
-  const baseWorkers = workerLoad.status === 'loaded' ? workerLoad.workers : []
-  const assignmentsByWorker = new Map<string, OperationalSnapshot['assignments'][number]>()
+
+  const baseWorkers =
+    workerLoad.status === 'loaded' ? workerLoad.workers : []
+
+  const devices =
+    deviceLoad.status === 'loaded' ? deviceLoad.devices : []
+
+  const assignmentsByWorker = new Map<
+    string,
+    OperationalSnapshot['assignments'][number]
+  >()
+
   operationalSnapshot.assignments.forEach((assignment) => {
     if (!assignmentsByWorker.has(assignment.workerId)) {
       assignmentsByWorker.set(assignment.workerId, assignment)
     }
   })
+
   const devicesById = new Map(
     operationalSnapshot.devices.map((device) => [device.id, device]),
   )
+
   const workers = baseWorkers.map((worker) => {
     const assignment = assignmentsByWorker.get(worker.id)
-    const device = assignment ? devicesById.get(assignment.deviceId) : undefined
+    const device = assignment
+      ? devicesById.get(assignment.deviceId)
+      : undefined
+
     return {
       ...worker,
       deviceId: assignment?.deviceId ?? null,
@@ -314,25 +515,32 @@ function Dashboard({
       shiftEnd: assignment?.shiftEnd ?? null,
     }
   })
+
   const zones = operationalSnapshot.zones
   const activeZones = zones.filter((zone) => isCurrentZone(zone))
   const safetyStates = getCurrentSafetyStates(operationalSnapshot.events)
+
   const workersInWarningOrDanger = workers.filter(
     (worker) =>
       worker.deviceId &&
-      ['WARNING', 'DANGER'].includes(safetyStates.get(worker.deviceId) ?? ''),
+      ['WARNING', 'DANGER'].includes(
+        safetyStates.get(worker.deviceId) ?? '',
+      ),
   ).length
+
   const assignedWorkerCount = new Set(
     workers
       .filter((worker) => worker.active && worker.deviceId)
       .map((worker) => worker.id),
   ).size
+
   const activeDeviceCount = operationalSnapshot.devices.filter((device) =>
     isDeviceRecentlySeen(device.lastSeen),
   ).length
 
   const filteredWorkers = useMemo(() => {
     const query = search.trim().toLowerCase()
+
     return workers.filter((worker) => {
       const matchesQuery =
         !query ||
@@ -340,16 +548,23 @@ function Dashboard({
           .join(' ')
           .toLowerCase()
           .includes(query)
+
       const matchesStatus =
         statusFilter === 'SEMUA' ||
         (statusFilter === 'AKTIF' ? worker.active : !worker.active)
+
       return matchesQuery && matchesStatus
     })
   }, [search, statusFilter, workers])
 
   const workerTotals = useMemo(() => {
     const active = workers.filter((worker) => worker.active).length
-    return { total: workers.length, active, inactive: workers.length - active }
+
+    return {
+      total: workers.length,
+      active,
+      inactive: workers.length - active,
+    }
   }, [workers])
 
   const notify = (message: string) => toast(message)
@@ -397,7 +612,9 @@ function Dashboard({
     notify('Personel berhasil dihapus.')
   }
 
-  const exportWorkers = (workersToExport: Worker[] = filteredWorkers) => {
+  const exportWorkers = (
+    workersToExport: Worker[] = filteredWorkers,
+  ) => {
     if (workerLoad.status !== 'loaded') {
       notify('Data personel belum tersedia untuk diekspor.')
       return
@@ -424,19 +641,26 @@ function Dashboard({
         worker.deviceId ?? '',
         worker.shiftStart ?? '',
         worker.shiftEnd ?? '',
-        worker.deviceBattery === null || worker.deviceBattery === undefined
+        worker.deviceBattery === null ||
+        worker.deviceBattery === undefined
           ? ''
           : String(worker.deviceBattery),
       ]),
     ]
+
     const csv = rows
       .map((row) => row.map(escapeCsvCell).join(','))
       .join('\n')
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+    )
+
     const link = document.createElement('a')
     link.href = url
     link.download = 'personel-worker.csv'
     link.click()
+
     URL.revokeObjectURL(url)
     notify('CSV personel dari public.worker berhasil diunduh.')
   }
@@ -444,12 +668,13 @@ function Dashboard({
   const pageInfo = titleByPage[activePage]
 
   return (
-    <div className={`control-room dark ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-      <Toaster
-        position="top-right"
-        duration={3000}
-        closeButton
-      />
+    <div
+      className={`control-room dark ${
+        sidebarCollapsed ? 'sidebar-collapsed' : ''
+      }`}
+    >
+      <Toaster position="top-right" duration={3000} closeButton />
+
       <AppSidebar
         activePage={activePage}
         collapsed={sidebarCollapsed}
@@ -458,9 +683,13 @@ function Dashboard({
         onNavigate={(page) => {
           setActivePage(page)
         }}
-        onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
+        onToggleCollapsed={() =>
+          setSidebarCollapsed((collapsed) => !collapsed)
+        }
         onCloseMobile={() => setMobileNavOpen(false)}
-        onSettings={() => notify('Pengaturan akun dan sistem belum tersedia di aplikasi.')}
+        onSettings={() =>
+          notify('Pengaturan akun dan sistem belum tersedia di aplikasi.')
+        }
       />
 
       <div className="workspace">
@@ -474,19 +703,35 @@ function Dashboard({
             >
               <Menu size={19} />
             </button>
-            <button className="site-select" onClick={() => setActivePage('map')}>
-              <span className="site-icon"><MapPin size={16} /></span>
-              <span><strong>Area operasional</strong><small>Zona SITE dibaca dari Supabase</small></span>
+
+            <button
+              className="site-select"
+              onClick={() => setActivePage('map')}
+            >
+              <span className="site-icon">
+                <MapPin size={16} />
+              </span>
+              <span>
+                <strong>Area operasional</strong>
+                <small>Zona SITE dibaca dari Supabase</small>
+              </span>
               <ChevronDown size={15} />
             </button>
-            <div className="topbar-time"><Clock3 size={14} /><span>SHIFT</span><strong>Assignment aktif dari database</strong></div>
+
+            <div className="topbar-time">
+              <Clock3 size={14} />
+              <span>SHIFT</span>
+              <strong>Assignment aktif dari database</strong>
+            </div>
           </div>
+
           <div className="topbar-right">
             <span className={`connection-badge worker-db-${connectionStatus}`}>
               <span />
               {operationalLoad.status === 'loading'
                 ? 'MEMUAT DATA OPERASIONAL'
-                : operationalLoad.status === 'error' || operationalSnapshot.errors.length > 0
+                : operationalLoad.status === 'error' ||
+                    operationalSnapshot.errors.length > 0
                   ? 'DATA OPERASIONAL PARSIAL'
                   : realtimeStatus === 'connected'
                     ? 'SUPABASE TERHUBUNG'
@@ -494,14 +739,20 @@ function Dashboard({
                       ? 'REALTIME TIDAK TERSEDIA'
                       : 'REALTIME MENYAMBUNG'}
             </span>
+
             <button
               className="profile-button"
               onClick={() => void onSignOut()}
               title="Keluar dari akun"
               aria-label={`Keluar dari akun ${userEmail}`}
             >
-              <span className="profile-avatar">{userEmail.slice(0, 2).toUpperCase()}</span>
-              <span><strong>{userEmail}</strong><small>Akun terautentikasi</small></span>
+              <span className="profile-avatar">
+                {userEmail.slice(0, 2).toUpperCase()}
+              </span>
+              <span>
+                <strong>{userEmail}</strong>
+                <small>Akun terautentikasi</small>
+              </span>
               <LogOut size={14} />
             </button>
           </div>
@@ -510,10 +761,14 @@ function Dashboard({
         <main className="main-content">
           <div className="page-heading">
             <div>
-              <div className="eyebrow"><span className="eyebrow-dot" /> SAFEZONE CONTROL <span className="eyebrow-divider">/</span> POC</div>
+              <div className="eyebrow">
+                <span className="eyebrow-dot" /> SAFEZONE CONTROL{' '}
+                <span className="eyebrow-divider">/</span> POC
+              </div>
               <h1>{pageInfo.title}</h1>
               <p>{pageInfo.subtitle}</p>
             </div>
+
             <div className="heading-tools">
               <span className="data-disclaimer">
                 <Shield size={14} />
@@ -523,17 +778,20 @@ function Dashboard({
                     ? 'Sebagian data tidak tersedia'
                     : 'Data operasional'}
               </span>
+
               <button
                 className="icon-button"
                 aria-label="Bantuan"
-                onClick={() => notify('Proof of concept berbasis GPS permukaan; validasi operasional dan prosedur K3 tetap diperlukan.')}
+                onClick={() =>
+                  notify(
+                    'Proof of concept berbasis GPS permukaan; validasi operasional dan prosedur K3 tetap diperlukan.',
+                  )
+                }
               >
                 <CircleHelp size={17} />
               </button>
             </div>
           </div>
-
-
 
           {activePage === 'overview' && (
             <OverviewPage
@@ -551,6 +809,7 @@ function Dashboard({
               onExport={() => exportWorkers(workers)}
             />
           )}
+
           {activePage === 'map' && (
             <MapPage
               zones={activeZones}
@@ -560,6 +819,7 @@ function Dashboard({
               onNavigate={setActivePage}
             />
           )}
+
           {activePage === 'presence' && (
             <PresencePage
               workers={filteredWorkers}
@@ -577,20 +837,27 @@ function Dashboard({
               onDeleteWorker={handleDeleteWorker}
             />
           )}
+
           {activePage === 'devices' && (
             <DevicesPage
-              devices={operationalSnapshot.devices}
+              devices={devices}
               assignments={operationalSnapshot.assignments}
               workers={workers}
+              onRefresh={refreshDevices}
               dataStatus={
-                workerLoad.status === 'loading' || deviceDataStatus === 'loading' || assignmentDataStatus === 'loading'
+                workerLoad.status === 'loading' ||
+                deviceLoad.status === 'loading' ||
+                assignmentDataStatus === 'loading'
                   ? 'loading'
-                  : workerLoad.status === 'error' || deviceDataStatus === 'error' || assignmentDataStatus === 'error'
+                  : workerLoad.status === 'error' ||
+                      deviceLoad.status === 'error' ||
+                      assignmentDataStatus === 'error'
                     ? 'error'
                     : 'loaded'
               }
             />
           )}
+
           {activePage === 'zones' && (
             <ZonesPage
               zones={zones}
@@ -601,6 +868,7 @@ function Dashboard({
               onNotify={notify}
             />
           )}
+
           {activePage === 'clearance' && (
             <ClearancePage
               workers={workers}
@@ -609,6 +877,7 @@ function Dashboard({
               dataStatus={safetyDataStatus}
             />
           )}
+
           {activePage === 'muster' && (
             <MusterPage
               workers={workers}
@@ -617,6 +886,7 @@ function Dashboard({
               dataStatus={safetyDataStatus}
             />
           )}
+
           {activePage === 'analytics' && (
             <AnalyticsPage
               events={operationalSnapshot.events}
@@ -624,11 +894,18 @@ function Dashboard({
               dataStatus={eventDataStatus}
             />
           )}
+
           {activePage === 'audit' && <AuditPage />}
 
           <footer className="app-footer">
-            <span><Shield size={13} /> Prototipe pembelajaran · bukan sistem keselamatan operasional</span>
-            <span>Data operasional dari Supabase <i /> Posisi hanya ditampilkan jika pembaruan ≤ 15 menit</span>
+            <span>
+              <Shield size={13} /> Prototipe pembelajaran · bukan sistem
+              keselamatan operasional
+            </span>
+            <span>
+              Data operasional dari Supabase <i /> Posisi hanya ditampilkan
+              jika pembaruan ≤ 15 menit
+            </span>
           </footer>
         </main>
       </div>

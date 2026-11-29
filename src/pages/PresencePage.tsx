@@ -1,5 +1,5 @@
+
 import {
-  AlertCircle,
   ArrowDownToLine,
   ChevronDown,
   Filter,
@@ -14,6 +14,7 @@ import type { Worker } from '../types'
 import { WorkerTable } from '../components/WorkerTable'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { cn } from 'cn'
 
 export type WorkerStatusFilter = 'SEMUA' | 'AKTIF' | 'NONAKTIF'
@@ -30,22 +31,36 @@ type Props = {
   onReload: () => void
   onNotify: (message: string) => void
   onCreateWorker: (worker: Omit<Worker, 'id'>) => Promise<void>
-  onUpdateWorker: (id: string, updates: Partial<Omit<Worker, 'id'>>) => Promise<void>
+  onUpdateWorker: (
+    id: string,
+    updates: Partial<Omit<Worker, 'id'>>
+  ) => Promise<void>
   onDeleteWorker: (id: string) => Promise<void>
 }
 
-const filters: { value: WorkerStatusFilter; label: string; countKey: keyof Props['workerTotals'] }[] = [
+const filters: {
+  value: WorkerStatusFilter
+  label: string
+  countKey: keyof Props['workerTotals']
+}[] = [
   { value: 'SEMUA', label: 'TOTAL PERSONEL', countKey: 'total' },
   { value: 'AKTIF', label: 'AKTIF', countKey: 'active' },
   { value: 'NONAKTIF', label: 'NONAKTIF', countKey: 'inactive' },
 ]
 
-function isWorkerStatusFilter(value: string): value is WorkerStatusFilter {
-  return value === 'SEMUA' || value === 'AKTIF' || value === 'NONAKTIF'
+function isWorkerStatusFilter(
+  value: string
+): value is WorkerStatusFilter {
+  return (
+    value === 'SEMUA' ||
+    value === 'AKTIF' ||
+    value === 'NONAKTIF'
+  )
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
   if (error instanceof Error) return error.message
+
   if (
     typeof error === 'object' &&
     error !== null &&
@@ -54,6 +69,7 @@ function getErrorMessage(error: unknown, fallback: string) {
   ) {
     return error.message
   }
+
   return fallback
 }
 
@@ -77,13 +93,16 @@ export function PresencePage({
   const [createOpen, setCreateOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+
   const [editWorker, setEditWorker] = useState<Worker | null>(null)
   const [deleteWorkerId, setDeleteWorkerId] = useState<string | null>(null)
+
   const [formMode, setFormMode] = useState<WorkerFormMode>('create')
   const [formFullName, setFormFullName] = useState('')
   const [formRoleTitle, setFormRoleTitle] = useState('')
   const [formCompany, setFormCompany] = useState('')
   const [formActive, setFormActive] = useState(true)
+
   const [saving, setSaving] = useState(false)
 
   const openCreate = () => {
@@ -110,7 +129,9 @@ export function PresencePage({
       onNotify('Nama lengkap harus diisi.')
       return
     }
+
     setSaving(true)
+
     try {
       await onCreateWorker({
         fullName: formFullName.trim(),
@@ -124,11 +145,14 @@ export function PresencePage({
         shiftStart: null,
         shiftEnd: null,
       })
+
       setCreateOpen(false)
       onNotify('Personel berhasil ditambahkan.')
     } catch (error) {
       console.error('Gagal membuat personel.', error)
-      onNotify(getErrorMessage(error, 'Gagal menambahkan personel.'))
+      onNotify(
+        getErrorMessage(error, 'Gagal menambahkan personel.')
+      )
     } finally {
       setSaving(false)
     }
@@ -136,11 +160,14 @@ export function PresencePage({
 
   const handleUpdate = async () => {
     if (!editWorker) return
+
     if (!formFullName.trim()) {
       onNotify('Nama lengkap harus diisi.')
       return
     }
+
     setSaving(true)
+
     try {
       await onUpdateWorker(editWorker.id, {
         fullName: formFullName.trim(),
@@ -148,12 +175,18 @@ export function PresencePage({
         company: formCompany.trim() || null,
         active: formActive,
       })
+
       setEditOpen(false)
       setEditWorker(null)
       onNotify('Data personel berhasil diperbarui.')
     } catch (error) {
-      console.error(`Gagal memperbarui personel ${editWorker.id}.`, error)
-      onNotify(getErrorMessage(error, 'Gagal memperbarui personel.'))
+      console.error(
+        `Gagal memperbarui personel ${editWorker.id}.`,
+        error
+      )
+      onNotify(
+        getErrorMessage(error, 'Gagal memperbarui personel.')
+      )
     } finally {
       setSaving(false)
     }
@@ -161,18 +194,33 @@ export function PresencePage({
 
   const handleDelete = async () => {
     if (!deleteWorkerId) return
+
     setSaving(true)
+
     try {
       await onDeleteWorker(deleteWorkerId)
+
       setDeleteOpen(false)
       setDeleteWorkerId(null)
       onNotify('Personel berhasil dihapus.')
     } catch (error) {
-      console.error(`Gagal menghapus personel ${deleteWorkerId}.`, error)
-      onNotify(getErrorMessage(error, 'Gagal menghapus personel.'))
+      console.error(
+        `Gagal menghapus personel ${deleteWorkerId}.`,
+        error
+      )
+      onNotify(
+        getErrorMessage(error, 'Gagal menghapus personel.')
+      )
     } finally {
       setSaving(false)
     }
+  }
+
+  const closeDeleteDialog = () => {
+    if (saving) return
+
+    setDeleteOpen(false)
+    setDeleteWorkerId(null)
   }
 
   return (
@@ -182,21 +230,33 @@ export function PresencePage({
           <button
             key={value}
             className="metric-chip flex-1 rounded-lg border-border rounded-box p-3 flex flex-col items-center gap-2 whitespace-nowrap"
-            onClick={() => setStatusFilter(statusFilter === value ? 'SEMUA' : value)}
+            onClick={() =>
+              setStatusFilter(
+                statusFilter === value ? 'SEMUA' : value
+              )
+            }
             aria-pressed={statusFilter === value}
           >
-            <span className="metric-chip-label text-xs font-medium text-muted-foreground uppercase tracking-wider">{label}</span>
+            <span className="metric-chip-label text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              {label}
+            </span>
+
             <strong
               className={cn(
                 'text-lg font-bold',
-                dataStatus === 'loaded' ? 'text-foreground' : 'opacity-50',
+                dataStatus === 'loaded'
+                  ? 'text-foreground'
+                  : 'opacity-50'
               )}
             >
-              {dataStatus === 'loaded' ? workerTotals[countKey] : '—'}
+              {dataStatus === 'loaded'
+                ? workerTotals[countKey]
+                : '—'}
             </strong>
           </button>
         ))}
       </div>
+
       <section className="panel full-panel">
         <div className="filter-toolbar">
           <label className="search-field">
@@ -208,6 +268,7 @@ export function PresencePage({
               className="input-sm flex-1"
             />
           </label>
+
           <label className="select-field">
             <Filter size={15} />
             <select
@@ -224,6 +285,7 @@ export function PresencePage({
             </select>
             <ChevronDown size={14} />
           </label>
+
           <Button
             variant="outline"
             size="lg"
@@ -231,8 +293,10 @@ export function PresencePage({
             disabled={dataStatus === 'loading'}
             className="dark:text-secondary-foreground!"
           >
-            <RefreshCw size={14} /> Perbarui
+            <RefreshCw size={14} />
+            Perbarui
           </Button>
+
           <Button
             variant="outline"
             size="lg"
@@ -240,8 +304,10 @@ export function PresencePage({
             disabled={dataStatus === 'loading'}
             className="dark:text-secondary-foreground!"
           >
-            <ArrowDownToLine size={14} /> Ekspor CSV
+            <ArrowDownToLine size={14} />
+            Ekspor CSV
           </Button>
+
           <Button
             variant="default"
             size="lg"
@@ -252,14 +318,24 @@ export function PresencePage({
             <span>Tambah Personel</span>
           </Button>
         </div>
+
         <div className="privacy-strip">
           <Shield size={14} />
-          Roster berasal dari <code>public.worker</code>; perangkat dan shift dari assignment aktif
-          serta <code>public.device</code>. Posisi memerlukan fix terbaru.
-          <button onClick={() => onNotify('Identitas berasal dari worker; relasi perangkat dibaca melalui assignment yang sedang aktif.')}>
+          Roster berasal dari <code>public.worker</code>; perangkat
+          dan shift dari assignment aktif serta{' '}
+          <code>public.device</code>. Posisi memerlukan fix terbaru.
+
+          <button
+            onClick={() =>
+              onNotify(
+                'Identitas berasal dari worker; relasi perangkat dibaca melalui assignment yang sedang aktif.'
+              )
+            }
+          >
             Tentang data
           </button>
         </div>
+
         <WorkerTable
           workers={workers}
           onEdit={openEdit}
@@ -268,9 +344,11 @@ export function PresencePage({
             setDeleteOpen(true)
           }}
         />
+
         {!workers.length && (
           <div className="empty-state">
             <Search size={22} />
+
             <strong>
               {dataStatus === 'loading'
                 ? 'Memuat data personel...'
@@ -280,6 +358,7 @@ export function PresencePage({
                     ? 'Belum ada personel di database'
                     : 'Tidak ada personel yang cocok'}
             </strong>
+
             <span>
               {dataStatus === 'loaded' && workerTotals.total > 0
                 ? 'Coba ubah kata kunci atau filter status.'
@@ -289,9 +368,15 @@ export function PresencePage({
             </span>
           </div>
         )}
+
         <div className="table-summary">
-          Menampilkan <strong>{dataStatus === 'loaded' ? workers.length : '—'}</strong>
-          {dataStatus === 'loaded' ? ` dari ${workerTotals.total} personel` : ' personel'}
+          Menampilkan{' '}
+          <strong>
+            {dataStatus === 'loaded' ? workers.length : '—'}
+          </strong>
+          {dataStatus === 'loaded'
+            ? ` dari ${workerTotals.total} personel`
+            : ' personel'}
           <span>·</span> Sumber: worker, assignment, device
         </div>
       </section>
@@ -301,37 +386,60 @@ export function PresencePage({
           className="fixed inset-0 z-[100] flex items-center justify-center"
           role="dialog"
           aria-modal="true"
-          aria-label={formMode === 'create' ? 'Tambah personel baru' : 'Edit personel'}
+          aria-label={
+            formMode === 'create'
+              ? 'Tambah personel baru'
+              : 'Edit personel'
+          }
         >
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-sm"
-            onClick={
-              formMode === 'create' ? () => setCreateOpen(false) : () => setEditOpen(false)
-            }
+            onClick={() => {
+              if (saving) return
+
+              if (formMode === 'create') {
+                setCreateOpen(false)
+              } else {
+                setEditOpen(false)
+              }
+            }}
             aria-hidden="true"
           />
+
           <div className="relative bg-panel border border-border rounded-xl p-5 shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-semibold text-foreground">
-                {formMode === 'create' ? 'Tambah Personel Baru' : 'Edit Personel'}
+                {formMode === 'create'
+                  ? 'Tambah Personel Baru'
+                  : 'Edit Personel'}
               </h3>
+
               <Button
                 variant="ghost"
                 size="icon-sm"
-                onClick={
-                  formMode === 'create' ? () => setCreateOpen(false) : () => setEditOpen(false)
-                }
+                onClick={() => {
+                  if (saving) return
+
+                  if (formMode === 'create') {
+                    setCreateOpen(false)
+                  } else {
+                    setEditOpen(false)
+                  }
+                }}
+                disabled={saving}
               >
                 <X size={16} />
               </Button>
             </div>
+
             <form
-              onSubmit={(e) => {
-                e.preventDefault()
+              onSubmit={(event) => {
+                event.preventDefault()
+
                 if (formMode === 'create') {
-                  handleCreate()
+                  void handleCreate()
                 } else {
-                  handleUpdate()
+                  void handleUpdate()
                 }
               }}
               className="space-y-3"
@@ -340,61 +448,83 @@ export function PresencePage({
                 <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
                   Nama Lengkap
                 </label>
+
                 <Input
                   value={formFullName}
-                  onChange={(e) => setFormFullName(e.target.value)}
+                  onChange={(event) =>
+                    setFormFullName(event.target.value)
+                  }
                   placeholder="Masukkan nama lengkap"
                   required
                   className="text-black dark:text-white"
                 />
               </div>
+
               <div className="grid gap-2">
                 <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
                   Jabatan
                 </label>
+
                 <Input
                   value={formRoleTitle}
-                  onChange={(e) => setFormRoleTitle(e.target.value)}
+                  onChange={(event) =>
+                    setFormRoleTitle(event.target.value)
+                  }
                   placeholder="Contoh: Operator, Supervisor, Engineer"
                   className="text-black dark:text-white"
                 />
               </div>
+
               <div className="grid gap-2">
                 <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
                   Perusahaan
                 </label>
+
                 <Input
                   value={formCompany}
-                  onChange={(e) => setFormCompany(e.target.value)}
+                  onChange={(event) =>
+                    setFormCompany(event.target.value)
+                  }
                   placeholder="Contoh: PT Tambang Jaya"
                   className="text-black dark:text-white"
                 />
               </div>
+
               <div className="grid items-center gap-2">
                 <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
                   Status Aktif
                 </label>
+
                 <select
                   value={formActive ? 'true' : 'false'}
-                  onChange={(e) => setFormActive(e.target.value === 'true')}
+                  onChange={(event) =>
+                    setFormActive(event.target.value === 'true')
+                  }
                   className="rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground"
                 >
                   <option value="true">AKTIF</option>
                   <option value="false">NONAKTIF</option>
                 </select>
               </div>
+
               <div className="flex justify-end gap-2 pt-3">
                 <Button
+                  type="button"
                   variant="outline"
                   size="lg"
-                  onClick={
-                    formMode === 'create' ? () => setCreateOpen(false) : () => setEditOpen(false)
-                  }
+                  onClick={() => {
+                    if (formMode === 'create') {
+                      setCreateOpen(false)
+                    } else {
+                      setEditOpen(false)
+                    }
+                  }}
                   disabled={saving}
                   className="text-black! dark:text-secondary-foreground!"
                 >
                   Batal
                 </Button>
+
                 <Button
                   variant="default"
                   size="lg"
@@ -413,49 +543,15 @@ export function PresencePage({
         </div>
       )}
 
-      {deleteOpen && deleteWorkerId && (
-        <div
-          className="fixed inset-0 z-100 flex items-center justify-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Konfirmasi hapus personel"
-        >
-          <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
-            onClick={() => setDeleteOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative bg-panel border border-border rounded-xl p-5 shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200">
-            <div className="flex items-center gap-3 mb-4">
-              <AlertCircle size={24} className="text-destructive" aria-hidden="true" />
-              <h3 className="font-semibold text-foreground">Hapus Personel</h3>
-            </div>
-            <p className="text-sm text-muted-foreground mb-5">
-              Yakin ingin menghapus personel ini? Tindakan ini tidak dapat dibatalkan.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={() => setDeleteOpen(false)}
-                disabled={saving}
-                className="text-black dark:text-secondary-foreground!"
-              >
-                Batal
-              </Button>
-              <Button
-                variant="destructive"
-                size="lg"
-                onClick={handleDelete}
-                disabled={saving}
-                className="text-black dark:text-red-400!"
-              >
-                {saving ? 'Menghapus…' : 'Hapus'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={deleteOpen && deleteWorkerId !== null}
+        title="Hapus Personel"
+        description="Yakin ingin menghapus personel ini? Tindakan ini tidak dapat dibatalkan."
+        confirmLabel="Hapus"
+        loading={saving}
+        onConfirm={() => void handleDelete()}
+        onCancel={closeDeleteDialog}
+      />
     </>
   )
 }

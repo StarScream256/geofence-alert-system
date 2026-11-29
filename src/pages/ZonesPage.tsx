@@ -60,6 +60,7 @@ export function ZonesPage({
   const [draftSeverity, setDraftSeverity] = useState('WASPADA')
   const [warnBufferM, setWarnBufferM] = useState('30')
   const [saving, setSaving] = useState(false)
+  const [zoneFocus, setZoneFocus] = useState<{ id: string; request: number } | null>(null)
 
   const workingZones = useMemo(
     () => zones.map((zone) => ({ ...zone, geometry: geometryChanges[zone.id] ?? zone.geometry })),
@@ -68,6 +69,10 @@ export function ZonesPage({
   const mappedCount = workingZones.filter((zone) => zone.geometry).length
   const draftCount = zones.filter((zone) => zone.status === 'DRAFT').length
   const hasGeometryChanges = Object.keys(geometryChanges).length > 0
+
+  const focusZone = (zoneId: string) => {
+    setZoneFocus((current) => ({ id: zoneId, request: (current?.request ?? 0) + 1 }))
+  }
 
   const updateGeometry = (zoneId: string, geometry: GeofenceGeometry) => {
     setGeometryChanges((current) => ({ ...current, [zoneId]: geometry }))
@@ -194,6 +199,7 @@ export function ZonesPage({
           <LeafletGeofenceMap
             zones={workingZones}
             editable
+            focusZone={zoneFocus}
             onDraw={setDraftGeometry}
             onGeometryChange={updateGeometry}
           />
@@ -266,7 +272,22 @@ export function ZonesPage({
 
       <div className="grid gap-4 lg:grid-cols-2">
         {workingZones.map((zone) => (
-          <Card className="gap-0" key={zone.id}>
+          <Card
+            className="gap-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            key={zone.id}
+            role="button"
+            tabIndex={0}
+            aria-label={`Fokus peta pada zona ${zone.id}`}
+            aria-pressed={zoneFocus?.id === zone.id}
+            onClick={() => focusZone(zone.id)}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                focusZone(zone.id)
+              }
+            }}
+          >
             <CardHeader className="flex flex-row items-start justify-between gap-3 p-4 sm:p-5">
               <div className="grid gap-1">
                 <CardTitle className="flex items-center gap-2 text-lg">
@@ -316,7 +337,11 @@ export function ZonesPage({
                     variant="outline"
                     size="sm"
                     className="ml-auto"
-                    onClick={() => void archive(zone.id)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void archive(zone.id)
+                    }}
+                    onKeyDown={(event) => event.stopPropagation()}
                     disabled={dataStatus !== 'loaded' || saving}
                   >
                     <Archive /> Arsipkan

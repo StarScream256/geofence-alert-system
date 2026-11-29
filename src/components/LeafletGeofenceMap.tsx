@@ -16,6 +16,7 @@ type Props = {
   positions?: CurrentPosition[]
   events?: SafetyEvent[]
   editable?: boolean
+  focusZone?: { id: string; request: number } | null
   onDraw?: (geometry: GeofenceGeometry) => void
   onGeometryChange?: (zoneId: string, geometry: GeofenceGeometry) => void
 }
@@ -103,11 +104,16 @@ function eventColor(type: string): string {
   return '#526c87'
 }
 
+function focusPolygon(map: L.Map, layer: L.Polygon) {
+  map.flyToBounds(layer.getBounds(), { padding: [40, 40], maxZoom: 18 })
+}
+
 export function LeafletGeofenceMap({
   zones,
   positions = [],
   events = [],
   editable = false,
+  focusZone = null,
   onDraw,
   onGeometryChange,
 }: Props) {
@@ -203,6 +209,9 @@ export function LeafletGeofenceMap({
     zones.forEach((zone) => {
       const layer = L.polygon(polygonLatLngs(zone.geometry), zoneStyle(zone))
       layer.bindTooltip(`${zone.kind} · ${zone.id}`, { sticky: true })
+      layer.on('click', () => {
+        focusPolygon(map, layer)
+      })
       zoneIdsRef.current.set(layer, zone.id)
       if (editable) {
         layer.on('pm:update', () => {
@@ -252,6 +261,18 @@ export function LeafletGeofenceMap({
       didInitialFitRef.current = true
     }
   }, [zones, positions, events, editable])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const savedLayers = savedLayersRef.current
+    if (!map || !savedLayers || !focusZone) return
+
+    savedLayers.eachLayer((layer) => {
+      if (layer instanceof L.Polygon && zoneIdsRef.current.get(layer) === focusZone.id) {
+        focusPolygon(map, layer)
+      }
+    })
+  }, [focusZone, zones])
 
   return (
     <div

@@ -70,8 +70,12 @@ export function ZonesPage({
   const draftCount = zones.filter((zone) => zone.status === 'DRAFT').length
   const hasGeometryChanges = Object.keys(geometryChanges).length > 0
 
-  const focusZone = (zoneId: string) => {
-    setZoneFocus((current) => ({ id: zoneId, request: (current?.request ?? 0) + 1 }))
+  const toggleZoneFocus = (zoneId: string) => {
+    setZoneFocus((current) =>
+      current?.id === zoneId
+        ? null
+        : { id: zoneId, request: (current?.request ?? 0) + 1 },
+    )
   }
 
   const updateGeometry = (zoneId: string, geometry: GeofenceGeometry) => {
@@ -273,18 +277,22 @@ export function ZonesPage({
       <div className="grid gap-4 lg:grid-cols-2">
         {workingZones.map((zone) => (
           <Card
-            className="gap-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className={`gap-0 cursor-pointer transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              zoneFocus?.id === zone.id
+                ? 'ring-2 ring-primary'
+                : 'hover:ring-2 hover:ring-ring/40'
+            }`}
             key={zone.id}
             role="button"
             tabIndex={0}
-            aria-label={`Fokus peta pada zona ${zone.id}`}
+            aria-label={`${zoneFocus?.id === zone.id ? 'Lepaskan fokus peta dari' : 'Fokus peta pada'} zona ${zone.id}`}
             aria-pressed={zoneFocus?.id === zone.id}
-            onClick={() => focusZone(zone.id)}
+            onClick={() => toggleZoneFocus(zone.id)}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault()
-                focusZone(zone.id)
+                toggleZoneFocus(zone.id)
               }
             }}
           >

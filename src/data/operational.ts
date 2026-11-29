@@ -258,7 +258,13 @@ export async function fetchAuditEntries(): Promise<AuditEntry[]> {
   }))
 }
 
-export async function publishZone(zone: Omit<Zone, 'status' | 'version'>): Promise<void> {
+export async function publishZone(
+  zone: Omit<Zone, 'status' | 'version'>
+): Promise<void> {
+  if (!zone.severity) {
+    throw new Error('Severity zona wajib diisi sebelum dipublikasikan.')
+  }
+
   const { error } = await supabase.rpc('publish_zone', {
     p_id: zone.id,
     p_kind: zone.kind,

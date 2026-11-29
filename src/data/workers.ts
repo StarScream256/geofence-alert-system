@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabaseClient'
 import type { Worker } from '../types'
-import type { WorkerRow } from '../lib/database.types'
+import type { WorkerRow } from '../lib/database.rows'
 
 export async function fetchWorkers(): Promise<Worker[]> {
   const { data, error } = await supabase

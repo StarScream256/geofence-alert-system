@@ -1,6 +1,6 @@
 
 import { useState } from 'react'
-import { Battery, Radio, Plus, Trash2, X } from 'lucide-react'
+import { Battery, Radio, Plus, Trash2, X, MapPin } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Card,
@@ -12,14 +12,19 @@ import {
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import {
+  VirtualDeviceSimulator,
+  type VirtualDeviceTelemetry,
+} from '../components/devices/VirtualDeviceSimulator'
 import { isDeviceRecentlySeen } from '../data/operational'
-import { createDevice, deleteDevice } from '../data/devices'
-import type { ActiveAssignment, Device, Worker } from '../types'
+import { createDevice, deleteDevice, simulateDeviceTelemetry } from '../data/devices'
+import type { ActiveAssignment, Device, Worker, Zone } from '../types'
 
 type Props = {
   devices: Device[]
   assignments: ActiveAssignment[]
   workers: Worker[]
+  zones: Zone[]
   dataStatus: 'loading' | 'loaded' | 'error'
   onRefresh: () => Promise<unknown> | unknown
 }
@@ -34,6 +39,7 @@ export function DevicesPage({
   assignments,
   workers,
   dataStatus,
+  zones,
   onRefresh,
 }: Props) {
   const [showForm, setShowForm] = useState(false)
@@ -41,6 +47,8 @@ export function DevicesPage({
   const [saving, setSaving] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [simulatorDeviceId, setSimulatorDeviceId] = useState<string | null>(null)
+  const [simulatorSaving, setSimulatorSaving] = useState(false)
 
   const assignmentsByDevice = new Map<string, ActiveAssignment>()
 
@@ -139,6 +147,47 @@ export function DevicesPage({
       setDeletingId(null)
     }
   }
+
+  
+  async function handleSimulationSubmit(values: VirtualDeviceTelemetry) {
+    const deviceId = simulatorDeviceId
+
+    if (!deviceId) return
+
+    setSimulatorSaving(true)
+
+    try {
+      const result = await simulateDeviceTelemetry({
+        deviceId,
+        battery: values.battery,
+        latitude: values.latitude,
+        longitude: values.longitude,
+      })
+
+      console.log('Simulation result:', result)
+
+      // Perbarui daftar perangkat setelah telemetry tersimpan.
+      await onRefresh()
+
+      setSimulatorDeviceId(null)
+
+      toast.success('Simulasi berhasil diterapkan', {
+        description: `Telemetry ${deviceId} berhasil disimpan dan dievaluasi.`,
+      })
+    } catch (error) {
+      console.error('Gagal menerapkan simulasi:', error)
+
+      toast.error('Gagal menerapkan simulasi', {
+        description:
+          error instanceof Error
+            ? error.message
+            : 'Terjadi kesalahan saat menyimpan telemetry.',
+      })
+    } finally {
+      setSimulatorSaving(false)
+    }
+  }
+
 
   return (
     <div className="grid gap-4">
@@ -300,6 +349,15 @@ export function DevicesPage({
 
                       <td className="px-4 py-3">
                         <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          title="Simulasikan perangkat"
+                          onClick={() => setSimulatorDeviceId(device.id)}
+                        >
+                          <MapPin size={15} />
+                        </Button>
+                        <Button
                           variant="ghost"
                           size="icon"
                           disabled={deletingId === device.id}
@@ -348,6 +406,17 @@ export function DevicesPage({
         onCancel={() => {
           if (!deletingId) setDeleteTarget(null)
         }}
+      />
+
+      <VirtualDeviceSimulator
+        open={simulatorDeviceId !== null}
+        deviceId={simulatorDeviceId ?? ''}
+        saving={simulatorSaving}
+        zones={zones}
+        onClose={() => {
+          if (!simulatorSaving) setSimulatorDeviceId(null)
+        }}
+        onSubmit={handleSimulationSubmit}
       />
     </div>
   )

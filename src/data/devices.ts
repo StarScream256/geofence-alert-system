@@ -1,6 +1,13 @@
 import { supabase } from '../lib/supabaseClient'
 import type { Device } from '../types'
-import type { DeviceRow } from '../lib/database.types'
+import type { DeviceRow } from '../lib/database.rows'
+
+export type SimulateDeviceTelemetryInput = {
+  deviceId: string
+  battery: number
+  latitude: number
+  longitude: number
+}
 
 export async function fetchDevices(): Promise<Device[]> {
   const { data, error } = await supabase
@@ -84,4 +91,23 @@ export async function deleteDevice(id: string): Promise<void> {
     .eq('id', id)
 
   if (error) throw error
+}
+
+export async function simulateDeviceTelemetry(
+  values: SimulateDeviceTelemetryInput,
+) {
+  const { data, error } = await supabase.rpc(
+    'simulate_device_telemetry',
+    {
+      p_device_id: values.deviceId,
+      p_battery: values.battery,
+      p_latitude: values.latitude,
+      p_longitude: values.longitude,
+      p_accuracy: 10,
+    },
+  )
+
+  if (error) throw error
+
+  return data
 }

@@ -843,6 +843,7 @@ function Dashboard({
               devices={devices}
               assignments={operationalSnapshot.assignments}
               workers={workers}
+              zones={operationalSnapshot.zones}
               onRefresh={refreshDevices}
               dataStatus={
                 workerLoad.status === 'loading' ||

@@ -11,6 +11,12 @@ import type {
   Zone,
 } from '../types'
 
+
+export type SelectedMapPosition = {
+  latitude: number
+  longitude: number
+}
+
 type Props = {
   zones: Zone[]
   positions?: CurrentPosition[]
@@ -19,6 +25,11 @@ type Props = {
   focusZone?: { id: string; request: number } | null
   onDraw?: (geometry: GeofenceGeometry) => void
   onGeometryChange?: (zoneId: string, geometry: GeofenceGeometry) => void
+  
+  selectPosition?: boolean
+  selectedPosition?: SelectedMapPosition | null
+  onPositionSelect?: (position: SelectedMapPosition) => void
+  style?: React.CSSProperties
 }
 
 function positionFromCoordinates(coordinates: number[]): Position {
@@ -116,6 +127,11 @@ export function LeafletGeofenceMap({
   focusZone = null,
   onDraw,
   onGeometryChange,
+
+  selectPosition = false,
+  selectedPosition = null,
+  onPositionSelect,
+  style
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -126,9 +142,14 @@ export function LeafletGeofenceMap({
   const didInitialFitRef = useRef(false)
   const onDrawRef = useRef(onDraw)
   const onGeometryChangeRef = useRef(onGeometryChange)
+  const onPositionSelectRef = useRef(onPositionSelect)
+  const selectedMarkerRef = useRef<L.Marker | null>(null)
 
-  onDrawRef.current = onDraw
-  onGeometryChangeRef.current = onGeometryChange
+  useEffect(() => {
+    onPositionSelectRef.current = onPositionSelect
+    onDrawRef.current = onDraw
+    onGeometryChangeRef.current = onGeometryChange
+  })
 
   useEffect(() => {
     const container = containerRef.current
@@ -144,6 +165,15 @@ export function LeafletGeofenceMap({
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map)
+
+    if (selectPosition) {
+      map.on('click', (event: L.LeafletMouseEvent) => {
+        onPositionSelectRef.current?.({
+          latitude: event.latlng.lat,
+          longitude: event.latlng.lng,
+        })
+      })
+    }
 
     const savedLayers = L.featureGroup().addTo(map)
     const draftLayers = L.featureGroup().addTo(map)
@@ -191,7 +221,7 @@ export function LeafletGeofenceMap({
       liveLayersRef.current = null
       didInitialFitRef.current = false
     }
-  }, [editable])
+  }, [editable, selectPosition])
 
   useEffect(() => {
     const map = mapRef.current
@@ -274,9 +304,59 @@ export function LeafletGeofenceMap({
     })
   }, [focusZone, zones])
 
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+
+    if (selectedMarkerRef.current) {
+      selectedMarkerRef.current.remove()
+      selectedMarkerRef.current = null
+    }
+
+    if (!selectedPosition) return
+
+    const marker = L.marker(
+      [selectedPosition.latitude, selectedPosition.longitude],
+      {
+        draggable: selectPosition,
+      },
+    ).addTo(map)
+
+    marker.bindTooltip('Virtual Device', {
+      direction: 'top',
+    })
+
+    marker.on('dragend', () => {
+      const position = marker.getLatLng()
+
+      onPositionSelectRef.current?.({
+        latitude: position.lat,
+        longitude: position.lng,
+      })
+    })
+
+    selectedMarkerRef.current = marker
+
+    return () => {
+      marker.remove()
+      selectedMarkerRef.current = null
+    }
+  }, [selectedPosition, selectPosition])
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const observer = new ResizeObserver(() => {
+      mapRef.current?.invalidateSize({ pan: false })
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [])
+
   return (
     <div
       ref={containerRef}
+      style={style}
       className={`leaflet-map ${editable ? 'leaflet-map-editable' : ''}`}
       aria-label={editable ? 'Peta OpenStreetMap untuk menggambar zona geofence' : 'Peta OpenStreetMap'}
     />

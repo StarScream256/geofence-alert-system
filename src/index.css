@@ -931,6 +931,10 @@ button:disabled {
   margin-top: 3px;
 }
 
+.bg-panel {
+  background-color: #111f2d;
+}
+
 .app-footer {
   display: flex;
   justify-content: space-between;

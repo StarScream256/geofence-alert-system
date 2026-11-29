@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import {
-  AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   CircleHelp,
   Clock3,
@@ -9,8 +8,8 @@ import {
   MapPin,
   Menu,
   Shield,
-  X,
 } from 'lucide-react'
+import { Toaster } from './components/ui/sonner'
 import type { Session } from '@supabase/supabase-js'
 import { AppSidebar } from './components/AppSidebar'
 import { supabase } from './lib/supabaseClient'
@@ -32,7 +31,12 @@ import {
   isDeviceRecentlySeen,
   publishZone,
 } from './data/operational'
-import { fetchWorkers } from './data/workers'
+import {
+  createWorker,
+  deleteWorker,
+  fetchWorkers,
+  updateWorker,
+} from './data/workers'
 import type { WorkerStatusFilter } from './pages/PresencePage'
 import type { OperationalSnapshot, PageKey, Worker } from './types'
 
@@ -103,13 +107,11 @@ function escapeCsvCell(value: string) {
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
-  const [authError, setAuthError] = useState('')
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession)
       setAuthLoading(false)
-      setAuthError('')
     })
 
     return () => subscription.unsubscribe()
@@ -120,11 +122,13 @@ function App() {
       const { error } = await supabase.auth.signOut()
       if (error) {
         console.error('Gagal mengakhiri sesi Supabase.', error)
-        setAuthError(`Gagal keluar: ${error.message}`)
+        toast.error(`Gagal keluar: ${error.message}`)
       }
     } catch (error) {
       console.error('Gagal mengakhiri sesi Supabase.', error)
-      setAuthError(error instanceof Error ? `Gagal keluar: ${error.message}` : 'Gagal keluar dari akun.')
+      toast.error(
+        error instanceof Error ? `Gagal keluar: ${error.message}` : 'Gagal keluar dari akun.',
+      )
     }
   }
 
@@ -139,27 +143,18 @@ function App() {
     )
   }
 
-  if (!session) return <LoginPage initialError={authError} />
+  if (!session) return <LoginPage />
 
   return (
-    <Dashboard
-      session={session}
-      authError={authError}
-      onClearAuthError={() => setAuthError('')}
-      onSignOut={signOut}
-    />
+    <Dashboard session={session} onSignOut={signOut} />
   )
 }
 
 function Dashboard({
   session,
-  authError,
-  onClearAuthError,
   onSignOut,
 }: {
   session: Session
-  authError: string
-  onClearAuthError: () => void
   onSignOut: () => Promise<void>
 }) {
   const [activePage, setActivePage] = useState<PageKey>('overview')
@@ -172,7 +167,6 @@ function Dashboard({
   const [realtimeStatus, setRealtimeStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<WorkerStatusFilter>('SEMUA')
-  const [notice, setNotice] = useState('')
   const userEmail = session.user.email ?? 'Pengguna'
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -186,10 +180,9 @@ function Dashboard({
       .catch((error: unknown) => {
         if (!active) return
         console.error('Gagal memuat personel dari tabel public.worker.', error)
-        setWorkerLoad({
-          status: 'error',
-          message: 'Data personel gagal dimuat dari public.worker. Periksa koneksi Supabase dan kebijakan SELECT/RLS.',
-        })
+        const message = 'Data personel gagal dimuat dari public.worker. Periksa koneksi Supabase dan kebijakan SELECT/RLS.'
+        setWorkerLoad({ status: 'error', message })
+        toast.error(message)
       })
 
     return () => {
@@ -205,16 +198,19 @@ function Dashboard({
         if (!active) return
         if (snapshot.errors.length) {
           console.error('Beberapa sumber data operasional gagal dimuat.', snapshot.errors)
+          toast.error(
+            'Sebagian data tidak tersedia: ' + snapshot.errors.join(' · '),
+          )
         }
         setOperationalLoad({ status: 'loaded', snapshot })
       })
       .catch((error: unknown) => {
         if (!active) return
         console.error('Gagal memuat data operasional Supabase.', error)
-        setOperationalLoad({
-          status: 'error',
-          message: error instanceof Error ? error.message : 'Gagal memuat data operasional Supabase.',
-        })
+        const message =
+          error instanceof Error ? error.message : 'Gagal memuat data operasional Supabase.'
+        setOperationalLoad({ status: 'error', message })
+        toast.error(message)
       })
 
     return () => {
@@ -356,7 +352,7 @@ function Dashboard({
     return { total: workers.length, active, inactive: workers.length - active }
   }, [workers])
 
-  const notify = (message: string) => setNotice(message)
+  const notify = (message: string) => toast(message)
 
   const retryWorkerLoad = () => {
     setWorkerLoad({ status: 'loading' })
@@ -378,6 +374,27 @@ function Dashboard({
     await archiveZone(zoneId)
     refreshOperationalData()
     notify(`Zona ${zoneId} berhasil diarsipkan.`)
+  }
+
+  const handleCreateWorker = async (worker: Omit<Worker, 'id'>) => {
+    await createWorker(worker)
+    setWorkerReloadKey((key) => key + 1)
+    notify('Personel berhasil ditambahkan.')
+  }
+
+  const handleUpdateWorker = async (
+    id: string,
+    updates: Partial<Omit<Worker, 'id'>>,
+  ) => {
+    await updateWorker(id, updates)
+    setWorkerReloadKey((key) => key + 1)
+    notify('Data personel berhasil diperbarui.')
+  }
+
+  const handleDeleteWorker = async (id: string) => {
+    await deleteWorker(id)
+    setWorkerReloadKey((key) => key + 1)
+    notify('Personel berhasil dihapus.')
   }
 
   const exportWorkers = (workersToExport: Worker[] = filteredWorkers) => {
@@ -428,6 +445,11 @@ function Dashboard({
 
   return (
     <div className={`control-room dark ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <Toaster
+        position="top-right"
+        duration={3000}
+        closeButton
+      />
       <AppSidebar
         activePage={activePage}
         collapsed={sidebarCollapsed}
@@ -435,7 +457,6 @@ function Dashboard({
         workerCount={workers.length}
         onNavigate={(page) => {
           setActivePage(page)
-          setNotice('')
         }}
         onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
         onCloseMobile={() => setMobileNavOpen(false)}
@@ -512,43 +533,7 @@ function Dashboard({
             </div>
           </div>
 
-          {notice && (
-            <div className="notice-banner" role="status">
-              <CheckCircle2 size={16} />
-              <span>{notice}</span>
-              <button aria-label="Tutup notifikasi" onClick={() => setNotice('')}><X size={15} /></button>
-            </div>
-          )}
-          {authError && (
-            <div className="notice-banner auth-session-error" role="alert">
-              <AlertTriangle size={16} />
-              <span>{authError}</span>
-              <button aria-label="Tutup pesan autentikasi" onClick={onClearAuthError}><X size={15} /></button>
-            </div>
-          )}
-          {workerLoad.status === 'error' && (
-            <div className="notice-banner worker-load-error" role="alert">
-              <AlertTriangle size={16} />
-              <span>{workerLoad.message}</span>
-              <button className="notice-retry" onClick={retryWorkerLoad}>Coba lagi</button>
-            </div>
-          )}
-          {operationalLoad.status === 'error' && (
-            <div className="notice-banner worker-load-error" role="alert">
-              <AlertTriangle size={16} />
-              <span>Data operasional Supabase gagal dimuat: {operationalLoad.message}</span>
-              <button className="notice-retry" onClick={refreshOperationalData}>Coba lagi</button>
-            </div>
-          )}
-          {operationalLoad.status === 'loaded' && operationalSnapshot.errors.length > 0 && (
-            <div className="notice-banner worker-load-error" role="alert">
-              <AlertTriangle size={16} />
-              <span>
-                Sebagian data tidak tersedia: {operationalSnapshot.errors.join(' · ')}
-              </span>
-              <button className="notice-retry" onClick={refreshOperationalData}>Coba lagi</button>
-            </div>
-          )}
+
 
           {activePage === 'overview' && (
             <OverviewPage
@@ -587,6 +572,9 @@ function Dashboard({
               onExport={() => exportWorkers(filteredWorkers)}
               onReload={retryWorkerLoad}
               onNotify={notify}
+              onCreateWorker={handleCreateWorker}
+              onUpdateWorker={handleUpdateWorker}
+              onDeleteWorker={handleDeleteWorker}
             />
           )}
           {activePage === 'devices' && (

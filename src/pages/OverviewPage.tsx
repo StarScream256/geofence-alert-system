@@ -132,7 +132,7 @@ export function OverviewPage({
   return (
     <div className="grid gap-4">
       <section
-        className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5"
+        className="grid gap-3 grid-cols-2 sm:grid-cols-2 md:grid-cols-3"
         aria-label="Ringkasan operasional"
       >
         {metrics.map(({ label, value, detail, icon: Icon, warning }) => (

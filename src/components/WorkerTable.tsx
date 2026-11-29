@@ -1,6 +1,14 @@
+import { Edit, Trash2 } from 'lucide-react'
 import type { Worker } from '../types'
 import { WorkerStatusBadge } from './WorkerStatusBadge'
 import { isDeviceRecentlySeen } from '../data/operational'
+import { Button } from './ui/button'
+
+type Props = {
+  workers: Worker[]
+  onEdit?: (worker: Worker) => void
+  onDelete?: (worker: Worker) => void
+}
 
 function formatShift(start: string | null | undefined, end: string | null | undefined) {
   if (!start) return 'Tidak ada shift aktif'
@@ -8,10 +16,10 @@ function formatShift(start: string | null | undefined, end: string | null | unde
   return `${formatter.format(new Date(start))} – ${end ? formatter.format(new Date(end)) : 'berlanjut'}`
 }
 
-export function WorkerTable({ workers }: { workers: Worker[] }) {
+export function WorkerTable({ workers, onEdit, onDelete }: Props) {
   return (
     <div className="w-full overflow-x-auto">
-      <table className="w-full min-w-[54rem] border-collapse text-left text-sm">
+      <table className="w-full min-w-5xl border-collapse text-left text-sm">
         <thead className="bg-muted/30">
           <tr className="border-y border-border text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
             <th className="px-4 py-3 font-medium">Personel</th>
@@ -19,6 +27,7 @@ export function WorkerTable({ workers }: { workers: Worker[] }) {
             <th className="px-4 py-3 font-medium">Assignment / perangkat</th>
             <th className="px-4 py-3 font-medium">Baterai / komunikasi</th>
             <th className="px-4 py-3 font-medium">Status</th>
+            <th className="px-4 py-3 font-medium text-right">Aksi</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/70">
@@ -68,6 +77,32 @@ export function WorkerTable({ workers }: { workers: Worker[] }) {
                 </small>
               </td>
               <td className="px-4 py-3"><WorkerStatusBadge active={worker.active} /></td>
+              <td className="px-4 py-3 text-right">
+                <div className="flex items-center justify-end gap-2">
+                  {onEdit && (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => onEdit(worker)}
+                      aria-label={`Edit ${worker.fullName}`}
+                      className="text-black dark:text-secondary-foreground!"
+                    >
+                      <Edit size={14} />
+                    </Button>
+                  )}
+                  {onDelete && (
+                    <Button
+                      variant="destructive"
+                      size="icon-sm"
+                      onClick={() => onDelete(worker)}
+                      aria-label={`Hapus ${worker.fullName}`}
+                      className="text-black dark:text-red-300!"
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  )}
+                </div>
+              </td>
             </tr>
           ))}
         </tbody>

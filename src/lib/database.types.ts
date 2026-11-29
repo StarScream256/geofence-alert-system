@@ -13,7 +13,7 @@ type Table<Row, Insert, Update> = {
   Relationships: []
 }
 
-type WorkerRow = {
+export type WorkerRow = {
   id: string
   full_name: string
   role_title: string | null

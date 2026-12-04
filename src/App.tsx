@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  ChevronDown,
+  AlertTriangle,
+  ArrowRight,
   Clock3,
   LogOut,
-  MapPin,
   Menu,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react'
 import { Toaster } from './components/ui/sonner'
 import type { Session } from '@supabase/supabase-js'
@@ -21,15 +23,25 @@ import { MapPage } from './pages/MapPage'
 import { MusterPage } from './pages/MusterPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { PresencePage } from './pages/PresencePage'
+import { SettingsPage } from './pages/SettingsPage'
 import { ZonesPage } from './pages/ZonesPage'
 import {
+  useThemePreference,
+  type ResolvedTheme,
+  type ThemePreference,
+} from './lib/theme'
+import {
   archiveZone,
+  deleteZone,
   fetchOperationalSnapshot,
-  getCurrentSafetyStates,
   isCurrentZone,
   isDeviceRecentlySeen,
   publishZone,
 } from './data/operational'
+import {
+  findZonesContainingPoint,
+  getHighestAlertLevel,
+} from './lib/geofence'
 import {
   createWorker,
   deleteWorker,
@@ -82,6 +94,10 @@ const titleByPage: Record<PageKey, { title: string; subtitle: string }> = {
     title: 'Audit & privasi',
     subtitle: 'Catatan dari public.audit_log dan prinsip akses data',
   },
+  settings: {
+    title: 'Pengaturan',
+    subtitle: 'Preferensi tampilan dan konfigurasi antarmuka aplikasi',
+  },
 }
 
 type WorkerLoadState =
@@ -118,6 +134,7 @@ function escapeCsvCell(value: string) {
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
+  const { theme, resolvedTheme, systemTheme, setTheme } = useThemePreference()
 
   useEffect(() => {
     const {
@@ -151,7 +168,7 @@ function App() {
   if (authLoading) {
     return (
       <main
-        className="dark grid min-h-screen place-items-center bg-background text-sm text-muted-foreground"
+        className={`${resolvedTheme === 'dark' ? 'dark ' : ''}grid min-h-screen place-items-center bg-background text-sm text-muted-foreground`}
         role="status"
       >
         Memeriksa sesi akun…
@@ -161,15 +178,32 @@ function App() {
 
   if (!session) return <LoginPage />
 
-  return <Dashboard session={session} onSignOut={signOut} />
+  return (
+    <Dashboard
+      session={session}
+      onSignOut={signOut}
+      theme={theme}
+      resolvedTheme={resolvedTheme}
+      systemTheme={systemTheme}
+      onThemeChange={setTheme}
+    />
+  )
 }
 
 function Dashboard({
   session,
   onSignOut,
+  theme,
+  resolvedTheme,
+  systemTheme,
+  onThemeChange,
 }: {
   session: Session
   onSignOut: () => Promise<void>
+  theme: ThemePreference
+  resolvedTheme: ResolvedTheme
+  systemTheme: ResolvedTheme
+  onThemeChange: (theme: ThemePreference) => void
 }) {
   const [activePage, setActivePage] = useState<PageKey>('overview')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -520,16 +554,48 @@ function Dashboard({
   })
 
   const zones = operationalSnapshot.zones
-  const activeZones = zones.filter((zone) => isCurrentZone(zone))
-  const safetyStates = getCurrentSafetyStates(operationalSnapshot.events)
+  const activeZones = useMemo(
+    () => zones.filter((zone) => isCurrentZone(zone)),
+    [zones],
+  )
 
-  const workersInWarningOrDanger = workers.filter(
-    (worker) =>
-      worker.deviceId &&
-      ['WARNING', 'DANGER'].includes(
-        safetyStates.get(worker.deviceId) ?? '',
-      ),
-  ).length
+  const zoneAlertSummary = useMemo(() => {
+    const latestCoordByDevice = new Map<
+      string,
+      { timestamp: string; coordinates: [number, number] }
+    >()
+
+    operationalSnapshot.positions.forEach((position) => {
+      latestCoordByDevice.set(position.deviceId, {
+        timestamp: position.timestamp,
+        coordinates: position.geometry.coordinates,
+      })
+    })
+
+    operationalSnapshot.latestFixes.forEach((fix) => {
+      const existing = latestCoordByDevice.get(fix.deviceId)
+      if (existing && Date.parse(existing.timestamp) >= Date.parse(fix.timestamp)) {
+        return
+      }
+      latestCoordByDevice.set(fix.deviceId, {
+        timestamp: fix.timestamp,
+        coordinates: fix.geometry.coordinates,
+      })
+    })
+
+    let dangerCount = 0
+    let warningCount = 0
+
+    latestCoordByDevice.forEach(({ coordinates }) => {
+      const matchedZones = findZonesContainingPoint(coordinates, activeZones)
+      if (matchedZones.length === 0) return
+      const level = getHighestAlertLevel(matchedZones)
+      if (level === 'DANGER') dangerCount += 1
+      else if (level === 'WARNING') warningCount += 1
+    })
+
+    return { dangerCount, warningCount }
+  }, [activeZones, operationalSnapshot.latestFixes, operationalSnapshot.positions])
 
   const assignedWorkerCount = new Set(
     workers
@@ -592,6 +658,12 @@ function Dashboard({
     await archiveZone(zoneId)
     refreshOperationalData()
     notify(`Zona ${zoneId} berhasil diarsipkan.`)
+  }
+
+  const deleteSavedZone = async (zoneId: string) => {
+    await deleteZone(zoneId)
+    refreshOperationalData()
+    notify(`Zona ${zoneId} berhasil dihapus.`)
   }
 
   const handleCreateWorker = async (worker: Omit<Worker, 'id'>) => {
@@ -672,11 +744,11 @@ function Dashboard({
 
   return (
     <div
-      className={`control-room dark ${
+      className={`control-room ${resolvedTheme === 'dark' ? 'dark' : ''} ${
         sidebarCollapsed ? 'sidebar-collapsed' : ''
       }`}
     >
-      <Toaster position="top-right" duration={3000} closeButton />
+      <Toaster theme={resolvedTheme} position="top-right" duration={3000} closeButton />
 
       <AppSidebar
         activePage={activePage}
@@ -690,9 +762,7 @@ function Dashboard({
           setSidebarCollapsed((collapsed) => !collapsed)
         }
         onCloseMobile={() => setMobileNavOpen(false)}
-        onSettings={() =>
-          notify('Pengaturan akun dan sistem belum tersedia di aplikasi.')
-        }
+        onSettings={() => setActivePage('settings')}
       />
 
       <div className="workspace">
@@ -708,18 +778,61 @@ function Dashboard({
             </button>
 
             <button
-              className="site-select"
+              type="button"
+              className={`site-select transition-colors ${
+                zoneAlertSummary.dangerCount > 0
+                  ? 'border-red-500/45! bg-red-500/10! hover:bg-red-500/15! dark:border-[#ff8580]/55! dark:bg-[#ff8580]/12! dark:hover:bg-[#ff8580]/18!'
+                  : zoneAlertSummary.warningCount > 0
+                    ? 'border-amber-500/45! bg-amber-500/10! hover:bg-amber-500/15! dark:border-[#ffb84f]/45! dark:bg-[#ffb84f]/10! dark:hover:bg-[#ffb84f]/16!'
+                    : 'border-emerald-500/35! hover:border-emerald-500/55! dark:border-[#48d5a3]/30! dark:hover:border-[#48d5a3]/50!'
+              }`}
               onClick={() => setActivePage('map')}
+              title="Buka Peta situasional"
             >
-              <span className="site-icon">
-                <MapPin size={16} />
+              <span
+                className={`site-icon ${
+                  zoneAlertSummary.dangerCount > 0
+                    ? 'bg-red-500/15! text-red-600! dark:bg-[#ff8580]/20! dark:text-[#ff8580]!'
+                    : zoneAlertSummary.warningCount > 0
+                      ? 'bg-amber-500/15! text-amber-600! dark:bg-[#ffb84f]/20! dark:text-[#ffb84f]!'
+                      : 'bg-emerald-500/15! text-emerald-600! dark:bg-[#48d5a3]/15! dark:text-[#48d5a3]!'
+                }`}
+              >
+                {zoneAlertSummary.dangerCount > 0 ? (
+                  <ShieldAlert size={16} />
+                ) : zoneAlertSummary.warningCount > 0 ? (
+                  <AlertTriangle size={16} />
+                ) : (
+                  <ShieldCheck size={16} />
+                )}
               </span>
               <span>
-                <strong>Area operasional</strong>
-                <small>Zona SITE dibaca dari Supabase</small>
+                <strong
+                  className={
+                    zoneAlertSummary.dangerCount > 0
+                      ? 'text-red-700! dark:text-[#ff8580]!'
+                      : zoneAlertSummary.warningCount > 0
+                        ? 'text-amber-700! dark:text-[#ffb84f]!'
+                        : undefined
+                  }
+                >
+                  {operationalDataStatus === 'loading'
+                    ? 'Memeriksa status bahaya…'
+                    : `${zoneAlertSummary.dangerCount} personel dalam bahaya`}
+                </strong>
+                {/* <small>
+                  {operationalDataStatus === 'loading'
+                    ? 'Evaluasi polygon zona aktif'
+                    : zoneAlertSummary.dangerCount > 0
+                      ? `${zoneAlertSummary.warningCount > 0 ? `${zoneAlertSummary.warningCount} waspada · ` : ''}Klik untuk pantau di peta`
+                      : zoneAlertSummary.warningCount > 0
+                        ? `${zoneAlertSummary.warningCount} personel di zona waspada · Buka peta`
+                        : 'Semua personel di area aman'}
+                </small> */}
               </span>
-              <ChevronDown size={15} />
+              <ArrowRight size={14} className="text-destructive!" />
             </button>
+            
 
             <div className="topbar-time">
               <Clock3 size={14} />
@@ -800,12 +913,12 @@ function Dashboard({
               activeWorkerCount={workerTotals.active}
               assignedWorkerCount={assignedWorkerCount}
               activeDeviceCount={activeDeviceCount}
-              workersInWarningOrDanger={workersInWarningOrDanger}
               zones={activeZones}
               positions={operationalSnapshot.positions}
+              latestFixes={operationalSnapshot.latestFixes}
+              assignments={operationalSnapshot.assignments}
               events={operationalSnapshot.events}
               onNavigate={setActivePage}
-              onExport={() => exportWorkers(workers)}
             />
           )}
 
@@ -871,6 +984,7 @@ function Dashboard({
               dataStatus={zoneDataStatus}
               onPublishZone={saveZone}
               onArchiveZone={archiveSavedZone}
+              onDeleteZone={deleteSavedZone}
               onRefresh={refreshOperationalData}
               onNotify={notify}
             />
@@ -903,6 +1017,26 @@ function Dashboard({
           )}
 
           {activePage === 'audit' && <AuditPage />}
+
+          {activePage === 'settings' && (
+            <SettingsPage
+              theme={theme}
+              resolvedTheme={resolvedTheme}
+              systemTheme={systemTheme}
+              onThemeChange={(nextTheme) => {
+                onThemeChange(nextTheme)
+                notify(
+                  `Tema diubah ke ${
+                    nextTheme === 'light'
+                      ? 'Light'
+                      : nextTheme === 'dark'
+                        ? 'Dark'
+                        : 'System'
+                  }.`,
+                )
+              }}
+            />
+          )}
 
           <footer className="app-footer">
             <span>

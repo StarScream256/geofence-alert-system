@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Archive, Layers3, Save, Shield, Wifi } from 'lucide-react'
+import { Archive, Layers3, Pencil, Save, Shield, Trash2, Wifi, X } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import {
   Card,
@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '../components/ui/card'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { LeafletGeofenceMap } from '../components/LeafletGeofenceMap'
 import type { GeofenceGeometry, Zone } from '../types'
 
@@ -16,9 +17,12 @@ type Props = {
   dataStatus: 'loading' | 'loaded' | 'error'
   onPublishZone: (zone: Omit<Zone, 'status' | 'version'>) => Promise<void>
   onArchiveZone: (zoneId: string) => Promise<void>
+  onDeleteZone: (zoneId: string) => Promise<void>
   onRefresh: () => void
   onNotify: (message: string) => void
 }
+
+const severityPresets = ['BAHAYA', 'WASPADA', 'NORMAL']
 
 const zoneKinds = [
   'BLAST',
@@ -50,6 +54,7 @@ export function ZonesPage({
   dataStatus,
   onPublishZone,
   onArchiveZone,
+  onDeleteZone,
   onRefresh,
   onNotify,
 }: Props) {
@@ -61,6 +66,14 @@ export function ZonesPage({
   const [warnBufferM, setWarnBufferM] = useState('30')
   const [saving, setSaving] = useState(false)
   const [zoneFocus, setZoneFocus] = useState<{ id: string; request: number } | null>(null)
+
+  const [editingZone, setEditingZone] = useState<Zone | null>(null)
+  const [editKind, setEditKind] = useState('RESTRICTED')
+  const [editSeverity, setEditSeverity] = useState('WASPADA')
+  const [editWarnBufferM, setEditWarnBufferM] = useState('30')
+
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const workingZones = useMemo(
     () => zones.map((zone) => ({ ...zone, geometry: geometryChanges[zone.id] ?? zone.geometry })),
@@ -142,6 +155,84 @@ export function ZonesPage({
     }
   }
 
+  const openEditZone = (zone: Zone) => {
+    setEditingZone(zone)
+    setEditKind(zone.kind)
+    setEditSeverity(zone.severity ?? 'WASPADA')
+    setEditWarnBufferM(String(zone.warnBufferM))
+  }
+
+  const closeEditZone = () => {
+    if (saving) return
+    setEditingZone(null)
+  }
+
+  const saveEditedZone = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!editingZone) return
+
+    const severity = editSeverity.trim()
+    const buffer = Number(editWarnBufferM)
+
+    if (!severity) {
+      onNotify('Severity zona wajib diisi.')
+      return
+    }
+    if (!Number.isFinite(buffer) || buffer < 0) {
+      onNotify('Warning buffer harus berupa angka nol atau lebih.')
+      return
+    }
+
+    setSaving(true)
+    try {
+      await onPublishZone({
+        id: editingZone.id,
+        kind: editKind,
+        severity,
+        warnBufferM: buffer,
+        validFrom: editingZone.validFrom,
+        validTo: editingZone.validTo,
+        geometry: geometryChanges[editingZone.id] ?? editingZone.geometry,
+      })
+
+      setGeometryChanges((current) => {
+        if (!current[editingZone.id]) return current
+        const next = { ...current }
+        delete next[editingZone.id]
+        return next
+      })
+      setEditingZone(null)
+    } catch (error) {
+      console.error(`Gagal memperbarui zona ${editingZone.id}.`, error)
+      onNotify(getErrorMessage(error, 'Zona gagal diperbarui.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const confirmDeleteZone = async () => {
+    if (!deleteTargetId) return
+    const targetId = deleteTargetId
+
+    setDeleting(true)
+    try {
+      await onDeleteZone(targetId)
+      setGeometryChanges((current) => {
+        if (!current[targetId]) return current
+        const next = { ...current }
+        delete next[targetId]
+        return next
+      })
+      setZoneFocus((current) => (current?.id === targetId ? null : current))
+      setDeleteTargetId(null)
+    } catch (error) {
+      console.error(`Gagal menghapus zona ${targetId}.`, error)
+      onNotify(getErrorMessage(error, 'Zona gagal dihapus.'))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const archive = async (zoneId: string) => {
     setSaving(true)
     try {
@@ -174,12 +265,11 @@ export function ZonesPage({
           </span>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" className="text-secondary-foreground!" onClick={onRefresh} disabled={dataStatus === 'loading' || saving}>
+          <Button variant="outline" onClick={onRefresh} disabled={dataStatus === 'loading' || saving}>
             Perbarui data
           </Button>
           <Button
             variant="outline"
-            className="text-secondary-foreground!"
             onClick={() => void saveGeometryChanges()}
             disabled={dataStatus !== 'loaded' || !hasGeometryChanges || saving}
           >
@@ -263,14 +353,14 @@ export function ZonesPage({
               />
             </label>
             <Button variant="default" className="rounded-md m-0" size="lg" onClick={() => void saveDraftPolygon()} disabled={dataStatus !== 'loaded' || !draftGeometry || saving}>
-              <Save className="text-secondary" />
-              <p className="text-secondary font-semibold">Publikasikan zona</p>
+              <Save />
+              <span className="font-semibold">Publikasikan zona</span>
             </Button>
           </div>
-          <p className="text-sm leading-relaxed text-muted-foreground">
+          {/* <p className="text-sm leading-relaxed text-muted-foreground">
             Geometri dikirim sebagai MultiPolygon WGS84. Pastikan ID zona sesuai standar lokasi;
             server memvalidasi geometri dan kebijakan akses sebelum menyimpan.
-          </p>
+          </p> */}
         </CardContent>
       </Card>
 
@@ -335,26 +425,60 @@ export function ZonesPage({
                   </strong>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-                <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-                  <Wifi size={16} aria-hidden="true" />
-                  Sinkronisasi perangkat: belum dilacak oleh skema
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                  <Wifi size={15} aria-hidden="true" />
+                  {geometryChanges[zone.id]
+                    ? 'Perubahan geometri belum dipublikasikan'
+                    : 'Klik kartu untuk fokus di peta'}
                 </span>
-                {zone.status !== 'ARCHIVED' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {zone.status !== 'ARCHIVED' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        openEditZone(zone)
+                      }}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      disabled={dataStatus !== 'loaded' || saving || deleting}
+                    >
+                      <Pencil size={14} /> Edit
+                    </Button>
+                  )}
+                  {zone.status !== 'ARCHIVED' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void archive(zone.id)
+                      }}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      disabled={dataStatus !== 'loaded' || saving || deleting}
+                    >
+                      <Archive size={14} /> Arsipkan
+                    </Button>
+                  )}
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
-                    className="ml-auto"
+                    className="text-destructive hover:text-destructive"
                     onClick={(event) => {
                       event.stopPropagation()
-                      void archive(zone.id)
+                      setDeleteTargetId(zone.id)
                     }}
                     onKeyDown={(event) => event.stopPropagation()}
-                    disabled={dataStatus !== 'loaded' || saving}
+                    disabled={dataStatus !== 'loaded' || saving || deleting}
+                    aria-label={`Hapus zona ${zone.id}`}
                   >
-                    <Archive /> Arsipkan
+                    <Trash2 size={14} /> Hapus
                   </Button>
-                )}
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -377,6 +501,148 @@ export function ZonesPage({
           </Card>
         )}
       </div>
+
+      {editingZone && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Edit zona ${editingZone.id}`}
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+            onClick={closeEditZone}
+            aria-hidden="true"
+          />
+
+          <div className="relative w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl animate-in fade-in zoom-in duration-200">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="font-semibold text-foreground">Edit Zona Geofence</h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Zona: <span className="font-mono text-foreground">{editingZone.id}</span> · v
+                  {editingZone.version}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={closeEditZone}
+                disabled={saving}
+                aria-label="Tutup dialog edit"
+              >
+                <X size={16} />
+              </Button>
+            </div>
+
+            <form onSubmit={(event) => void saveEditedZone(event)} className="space-y-4">
+              <label className="grid gap-1.5 text-xs font-medium text-foreground">
+                Jenis zona
+                <select
+                  className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+                  value={editKind}
+                  onChange={(event) => setEditKind(event.target.value)}
+                  disabled={saving}
+                >
+                  {zoneKinds.map((kind) => (
+                    <option key={kind} value={kind}>
+                      {kind}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid gap-1.5">
+                <label
+                  htmlFor="edit-zone-severity"
+                  className="text-xs font-medium text-foreground"
+                >
+                  Severity
+                </label>
+                <input
+                  id="edit-zone-severity"
+                  className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+                  value={editSeverity}
+                  onChange={(event) => setEditSeverity(event.target.value)}
+                  maxLength={40}
+                  disabled={saving}
+                  required
+                />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {severityPresets.map((preset) => (
+                    <Button
+                      key={preset}
+                      type="button"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={() => setEditSeverity(preset)}
+                      className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        editSeverity.toUpperCase() === preset
+                          ? 'border-primary bg-primary/15 text-foreground!'
+                          : 'border-border bg-muted/20 text-muted-foreground! hover:text-foreground'
+                      }`}
+                    >
+                      {preset}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="grid gap-1.5 text-xs font-medium text-foreground">
+                Warning buffer (meter)
+                <input
+                  className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={editWarnBufferM}
+                  onChange={(event) => setEditWarnBufferM(event.target.value)}
+                  disabled={saving}
+                  required
+                />
+              </label>
+
+              <p className="rounded-lg border border-border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
+                {geometryChanges[editingZone.id]
+                  ? 'Perubahan bentuk polygon yang Anda edit di peta akan ikut dipublikasikan bersama perubahan ini.'
+                  : 'Untuk mengubah bentuk polygon, gunakan ikon Edit Layers di peta lalu klik simpan di sini atau "Publikasikan perubahan peta".'}
+              </p>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={closeEditZone}
+                  disabled={saving}
+                >
+                  Batal
+                </Button>
+                <Button type="submit" size="lg" disabled={saving}>
+                  {saving ? 'Menyimpan…' : 'Simpan perubahan'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={deleteTargetId !== null}
+        title="Hapus zona geofence"
+        description={
+          deleteTargetId
+            ? `Apakah Anda yakin ingin menghapus zona ${deleteTargetId} secara permanen? Riwayat versi zona akan ikut dihapus, sementara log event tetap tersimpan.`
+            : 'Apakah Anda yakin ingin menghapus zona ini?'
+        }
+        confirmLabel="Hapus zona"
+        loading={deleting}
+        onConfirm={() => void confirmDeleteZone()}
+        onCancel={() => {
+          if (!deleting) setDeleteTargetId(null)
+        }}
+      />
     </div>
   )
 }

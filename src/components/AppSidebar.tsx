@@ -107,9 +107,13 @@ export function AppSidebar({
         </nav>
         <div className="sidebar-bottom">
           <button
-            className="nav-item"
-            onClick={onSettings}
+            className={`nav-item ${activePage === 'settings' ? 'active' : ''}`}
+            onClick={() => {
+              onSettings()
+              onCloseMobile()
+            }}
             title={collapsed ? 'Pengaturan' : undefined}
+            aria-current={activePage === 'settings' ? 'page' : undefined}
           >
             <Settings size={18} /><span>Pengaturan</span>
           </button>

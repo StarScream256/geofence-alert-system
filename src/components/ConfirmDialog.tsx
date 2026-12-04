@@ -38,7 +38,7 @@ export function ConfirmDialog({
         aria-label="Tutup dialog"
       />
 
-      <div className="relative w-full max-w-md rounded-xl border border-border bg-panel p-5 shadow-2xl animate-in fade-in zoom-in duration-200">
+      <div className="relative w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl animate-in fade-in zoom-in duration-200">
         <div className="mb-4 flex items-center gap-3">
           <AlertCircle
             size={24}
@@ -59,7 +59,6 @@ export function ConfirmDialog({
             size="lg"
             onClick={onCancel}
             disabled={loading}
-            className="text-black dark:text-secondary-foreground!"
           >
             Batal
           </Button>
@@ -70,7 +69,6 @@ export function ConfirmDialog({
             size="lg"
             onClick={onConfirm}
             disabled={loading}
-            className="text-black dark:text-red-400!"
           >
             {loading ? 'Menghapus…' : confirmLabel}
           </Button>

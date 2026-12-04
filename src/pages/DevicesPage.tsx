@@ -323,9 +323,6 @@ export function DevicesPage({
             size="lg"
             variant={showForm ? 'secondary' : 'default'}
             onClick={() => setShowForm(!showForm)}
-            className={`dark:text-secondary! ${
-              showForm ? 'dark:text-secondary-foreground!' : ''
-            }`}
           >
             {showForm ? <X size={16} /> : <Plus size={16} />}
             {showForm ? 'Tutup' : 'Tambah perangkat'}
@@ -359,7 +356,6 @@ export function DevicesPage({
                 type="submit"
                 size="lg"
                 disabled={saving || !deviceId.trim()}
-                className="dark:text-secondary!"
               >
                 {saving ? 'Menyimpan...' : 'Simpan perangkat'}
               </Button>

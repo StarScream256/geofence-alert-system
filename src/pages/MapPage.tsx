@@ -66,12 +66,12 @@ function formatTime(value: string) {
 
 function alertBadgeClasses(level: ZoneAlertLevel) {
   if (level === 'DANGER') {
-    return 'border-[#ff8580]/40 bg-[#ff8580]/15 text-[#ff8580]'
+    return 'border-red-500/35 bg-red-500/10 text-red-700 dark:border-[#ff8580]/40 dark:bg-[#ff8580]/15 dark:text-[#ff8580]'
   }
   if (level === 'WARNING') {
-    return 'border-[#ffb84f]/40 bg-[#ffb84f]/15 text-[#ffb84f]'
+    return 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:border-[#ffb84f]/40 dark:bg-[#ffb84f]/15 dark:text-[#ffb84f]'
   }
-  return 'border-[#48d5a3]/40 bg-[#48d5a3]/15 text-[#48d5a3]'
+  return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-[#48d5a3]/40 dark:bg-[#48d5a3]/15 dark:text-[#48d5a3]'
 }
 
 export function MapPage({
@@ -456,7 +456,7 @@ export function MapPage({
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                                 position.isFresh
-                                  ? 'bg-[#48d5a3]/15 text-[#48d5a3]'
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:bg-[#48d5a3]/15 dark:text-[#48d5a3]'
                                   : 'bg-muted/50 text-muted-foreground'
                               }`}
                             >

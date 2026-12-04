@@ -1,11 +1,13 @@
+import { useMemo } from 'react'
 import {
-  ArrowDownToLine,
+  AlertTriangle,
   ArrowRight,
   ClipboardCheck,
   Layers3,
-  Map,
-  Shield,
+  Map as MapIcon,
+  Radio,
   ShieldAlert,
+  ShieldCheck,
   Users,
   Wifi,
 } from 'lucide-react'
@@ -19,10 +21,22 @@ import {
   CardHeader,
   CardTitle,
 } from '../components/ui/card'
-import { LeafletGeofenceMap } from '../components/LeafletGeofenceMap'
 import { WorkerStatusBadge } from '../components/WorkerStatusBadge'
-import { WorkerTable } from '../components/WorkerTable'
-import type { CurrentPosition, PageKey, SafetyEvent, Worker, Zone } from '../types'
+import {
+  findZonesContainingPoint,
+  getHighestAlertLevel,
+  getZoneAlertLevel,
+  type ZoneAlertLevel,
+} from '../lib/geofence'
+import type {
+  ActiveAssignment,
+  CurrentPosition,
+  LatestDeviceFix,
+  PageKey,
+  SafetyEvent,
+  Worker,
+  Zone,
+} from '../types'
 
 type Props = {
   workers: Worker[]
@@ -31,12 +45,12 @@ type Props = {
   activeWorkerCount: number
   assignedWorkerCount: number
   activeDeviceCount: number
-  workersInWarningOrDanger: number
   zones: Zone[]
   positions: CurrentPosition[]
+  latestFixes: LatestDeviceFix[]
+  assignments: ActiveAssignment[]
   events: SafetyEvent[]
   onNavigate: (page: PageKey) => void
-  onExport: () => void
 }
 
 type Metric = {
@@ -44,7 +58,17 @@ type Metric = {
   value: string
   detail: string
   icon: LucideIcon
-  warning?: boolean
+  tone?: 'danger' | 'warning' | 'default'
+}
+
+type WorkerZoneAlert = {
+  deviceId: string
+  fullName: string
+  roleTitle: string | null
+  company: string | null
+  timestamp: string
+  matchedZones: Zone[]
+  alertLevel: ZoneAlertLevel
 }
 
 function formatTime(value: string) {
@@ -54,6 +78,16 @@ function formatTime(value: string) {
   }).format(new Date(value))
 }
 
+function alertBadgeClasses(level: ZoneAlertLevel) {
+  if (level === 'DANGER') {
+    return 'border-red-500/35 bg-red-500/10 text-red-700 dark:border-[#ff8580]/40 dark:bg-[#ff8580]/15 dark:text-[#ff8580]'
+  }
+  if (level === 'WARNING') {
+    return 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:border-[#ffb84f]/40 dark:bg-[#ffb84f]/15 dark:text-[#ffb84f]'
+  }
+  return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-[#48d5a3]/40 dark:bg-[#48d5a3]/15 dark:text-[#48d5a3]'
+}
+
 export function OverviewPage({
   workers,
   dataStatus,
@@ -61,44 +95,130 @@ export function OverviewPage({
   activeWorkerCount,
   assignedWorkerCount,
   activeDeviceCount,
-  workersInWarningOrDanger,
   zones,
   positions,
+  latestFixes,
+  assignments,
   events,
   onNavigate,
-  onExport,
 }: Props) {
   const activeWorkers = workers.filter((worker) => worker.active)
+
+  const workerAlerts = useMemo<WorkerZoneAlert[]>(() => {
+    const workersById = new Map(workers.map((worker) => [worker.id, worker]))
+    const assignmentsByDevice = new Map<string, ActiveAssignment>()
+    assignments.forEach((assignment) => {
+      if (!assignmentsByDevice.has(assignment.deviceId)) {
+        assignmentsByDevice.set(assignment.deviceId, assignment)
+      }
+    })
+
+    const byDevice = new Map<string, WorkerZoneAlert>()
+
+    const evaluate = (
+      deviceId: string,
+      fullName: string,
+      roleTitle: string | null,
+      company: string | null,
+      timestamp: string,
+      coordinates: [number, number],
+    ) => {
+      const matchedZones = findZonesContainingPoint(coordinates, zones)
+      const alertLevel =
+        matchedZones.length > 0 ? getHighestAlertLevel(matchedZones) : 'SAFE'
+
+      byDevice.set(deviceId, {
+        deviceId,
+        fullName,
+        roleTitle,
+        company,
+        timestamp,
+        matchedZones,
+        alertLevel,
+      })
+    }
+
+    positions.forEach((position) => {
+      evaluate(
+        position.deviceId,
+        position.fullName,
+        position.roleTitle,
+        position.company,
+        position.timestamp,
+        position.geometry.coordinates,
+      )
+    })
+
+    latestFixes.forEach((fix) => {
+      const existing = byDevice.get(fix.deviceId)
+      if (existing && Date.parse(existing.timestamp) >= Date.parse(fix.timestamp)) {
+        return
+      }
+
+      const assignment = assignmentsByDevice.get(fix.deviceId)
+      const worker = assignment ? workersById.get(assignment.workerId) : undefined
+
+      evaluate(
+        fix.deviceId,
+        worker?.fullName ?? `Perangkat ${fix.deviceId}`,
+        worker?.roleTitle ?? null,
+        worker?.company ?? null,
+        fix.timestamp,
+        fix.geometry.coordinates,
+      )
+    })
+
+    return Array.from(byDevice.values())
+      .filter((entry) => entry.alertLevel === 'DANGER' || entry.alertLevel === 'WARNING')
+      .sort((left, right) => {
+        if (left.alertLevel !== right.alertLevel) {
+          return left.alertLevel === 'DANGER' ? -1 : 1
+        }
+        return Date.parse(right.timestamp) - Date.parse(left.timestamp)
+      })
+  }, [assignments, latestFixes, positions, workers, zones])
+
+  const workersInDangerCount = workerAlerts.filter(
+    (entry) => entry.alertLevel === 'DANGER',
+  ).length
+  const workersInWarningCount = workerAlerts.filter(
+    (entry) => entry.alertLevel === 'WARNING',
+  ).length
+
   const metrics: Metric[] = [
+    {
+      label: 'Personel dalam bahaya',
+      value: operationalStatus === 'loaded' ? String(workersInDangerCount) : '—',
+      detail: 'Di dalam zona Bahaya',
+      icon: ShieldAlert,
+      tone: workersInDangerCount > 0 ? 'danger' : 'default',
+    },
+    {
+      label: 'Personel waspada',
+      value: operationalStatus === 'loaded' ? String(workersInWarningCount) : '—',
+      detail: 'Di dalam zona Waspada',
+      icon: AlertTriangle,
+      tone: workersInWarningCount > 0 ? 'warning' : 'default',
+    },
     {
       label: 'Personel aktif',
       value: dataStatus === 'loaded' ? String(activeWorkerCount) : '—',
-      detail: 'public.worker',
+      detail:
+        operationalStatus === 'loaded'
+          ? `${assignedWorkerCount} memegang perangkat`
+          : 'public.worker',
       icon: Users,
-    },
-    {
-      label: 'Ditugaskan ke perangkat',
-      value: operationalStatus === 'loaded' ? String(assignedWorkerCount) : '—',
-      detail: 'Assignment shift aktif',
-      icon: Wifi,
     },
     {
       label: 'Perangkat aktif',
       value: operationalStatus === 'loaded' ? String(activeDeviceCount) : '—',
       detail: 'Komunikasi ≤ 15 menit',
-      icon: Shield,
-    },
-    {
-      label: 'Peringatan keselamatan',
-      value: operationalStatus === 'loaded' ? String(workersInWarningOrDanger) : '—',
-      detail: 'Warning atau danger terbaru',
-      icon: ShieldAlert,
-      warning: workersInWarningOrDanger > 0,
+      icon: Wifi,
     },
     {
       label: 'Zona aktif',
       value: operationalStatus === 'loaded' ? String(zones.length) : '—',
-      detail: 'Berlaku saat ini',
+      detail: 'Polygon geofence berlaku',
       icon: Layers3,
     },
   ]
@@ -110,44 +230,77 @@ export function OverviewPage({
     icon: LucideIcon
   }[] = [
     {
-      label: 'Pemeriksaan clearance',
-      description: 'Status event terbaru per perangkat',
-      page: 'clearance',
-      icon: ShieldAlert,
+      label: 'Peta situasional',
+      description: 'Pantau posisi personel & isi polygon',
+      page: 'map',
+      icon: MapIcon,
     },
     {
-      label: 'Roll-call',
-      description: 'Event check-in dan check-out',
-      page: 'muster',
-      icon: Users,
-    },
-    {
-      label: 'Kelola zona',
-      description: 'Zona PostGIS dari Supabase',
+      label: 'Zona geofence',
+      description: 'Gambar atau ubah polygon zona aktif',
       page: 'zones',
       icon: Layers3,
     },
+    {
+      label: 'Perangkat & simulasi',
+      description: 'Tugaskan perangkat dan simulasi lokasi',
+      page: 'devices',
+      icon: Radio,
+    },
+    {
+      label: 'Daftar personel',
+      description: 'Kelola data pekerja dan status shift',
+      page: 'presence',
+      icon: Users,
+    },
   ]
+
+  const safetyEvents = events.filter((event) =>
+    ['ENTER_WARNING', 'ENTER_DANGER', 'EXIT_WARNING', 'EXIT_DANGER'].includes(event.type),
+  )
 
   return (
     <div className="grid gap-4">
       <section
-        className="grid gap-3 grid-cols-2 sm:grid-cols-2 md:grid-cols-3"
+        className="grid gap-3 grid-cols-2 sm:grid-cols-3 xl:grid-cols-5"
         aria-label="Ringkasan operasional"
       >
-        {metrics.map(({ label, value, detail, icon: Icon, warning }) => (
-          <Card key={label} className="gap-3 p-4 sm:p-5">
+        {metrics.map(({ label, value, detail, icon: Icon, tone = 'default' }) => (
+          <Card
+            key={label}
+            className={`gap-3 p-4 sm:p-5 ${
+              tone === 'danger'
+                ? 'border-red-500/35 bg-red-500/5 dark:border-[#ff8580]/40 dark:bg-[#ff8580]/5'
+                : tone === 'warning'
+                  ? 'border-amber-500/35 bg-amber-500/5 dark:border-[#ffb84f]/40 dark:bg-[#ffb84f]/5'
+                  : ''
+            }`}
+          >
             <div className="flex items-start justify-between gap-3">
-              <span className="grid size-9 place-items-center rounded-lg border border-border bg-muted text-muted-foreground">
+              <span
+                className={`grid size-9 place-items-center rounded-lg border ${
+                  tone === 'danger'
+                    ? 'border-red-500/35 bg-red-500/10 text-red-600 dark:border-[#ff8580]/40 dark:bg-[#ff8580]/15 dark:text-[#ff8580]'
+                    : tone === 'warning'
+                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-600 dark:border-[#ffb84f]/40 dark:bg-[#ffb84f]/15 dark:text-[#ffb84f]'
+                      : 'border-border bg-muted text-muted-foreground'
+                }`}
+              >
                 <Icon size={17} aria-hidden="true" />
               </span>
-              <span className="max-w-28 text-right text-sm text-muted-foreground">{detail}</span>
+              <span className="max-w-28 text-right text-xs text-muted-foreground">
+                {detail}
+              </span>
             </div>
             <div className="grid gap-1">
               <p className="text-sm font-medium text-muted-foreground">{label}</p>
               <span
                 className={`text-2xl font-semibold tracking-tight ${
-                  warning ? 'text-primary' : 'text-foreground'
+                  tone === 'danger'
+                    ? 'text-red-600 dark:text-[#ff8580]'
+                    : tone === 'warning'
+                      ? 'text-amber-600 dark:text-[#ffb84f]'
+                      : 'text-foreground'
                 }`}
               >
                 {value}
@@ -163,56 +316,145 @@ export function OverviewPage({
             <CardHeader className="flex flex-col justify-between gap-3 border-b border-border p-4 sm:flex-row sm:items-start sm:p-5">
               <div className="grid gap-1">
                 <CardTitle className="flex items-center gap-2 text-lg">
-                  <Map size={18} className="text-muted-foreground" aria-hidden="true" />
-                  Peta geofence aktif
+                  <ShieldAlert
+                    size={18}
+                    className={
+                      workersInDangerCount > 0
+                        ? 'text-[#ff8580]'
+                        : 'text-muted-foreground'
+                    }
+                    aria-hidden="true"
+                  />
+                  Personel dalam zona bahaya & waspada
                 </CardTitle>
                 <CardDescription className="text-sm">
-                  Zona dan posisi terbaru dari database operasional
+                  {operationalStatus === 'loaded'
+                    ? `${workersInDangerCount} bahaya · ${workersInWarningCount} waspada berdasarkan posisi terakhir`
+                    : 'Mengevaluasi posisi personel terhadap zona aktif...'}
                 </CardDescription>
               </div>
               <Button variant="outline" size="sm" onClick={() => onNavigate('map')}>
                 Buka peta <ArrowRight />
               </Button>
             </CardHeader>
-            <div className="map-canvas map-canvas-overview">
-              <LeafletGeofenceMap zones={zones} positions={positions} events={events.slice(0, 20)} />
-            </div>
+
+            {workerAlerts.length > 0 ? (
+              <CardContent className="grid gap-0 px-4 sm:px-5">
+                {workerAlerts.map((entry) => (
+                  <article
+                    key={entry.deviceId}
+                    className="grid gap-2 border-b border-border py-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+                  >
+                    <div className="grid gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-sm font-medium text-foreground">
+                          {entry.fullName}
+                        </strong>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {entry.deviceId}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {entry.matchedZones.map((zone) => (
+                          <span
+                            key={zone.id}
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${alertBadgeClasses(
+                              getZoneAlertLevel(zone),
+                            )}`}
+                          >
+                            {zone.id}
+                            {zone.severity ? ` · ${zone.severity}` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <time
+                      className="text-xs text-muted-foreground"
+                      dateTime={entry.timestamp}
+                    >
+                      {formatTime(entry.timestamp)}
+                    </time>
+                  </article>
+                ))}
+              </CardContent>
+            ) : (
+              <CardContent className="grid min-h-36 place-content-center justify-items-center gap-2 p-5 text-center">
+                <ShieldCheck
+                  size={24}
+                  className="text-[#48d5a3]"
+                  aria-hidden="true"
+                />
+                <strong className="text-sm font-medium text-foreground">
+                  {operationalStatus === 'loading'
+                    ? 'Memeriksa status keselamatan...'
+                    : 'Tidak ada personel di zona bahaya atau waspada'}
+                </strong>
+                <span className="max-w-md text-xs text-muted-foreground">
+                  Semua posisi perangkat terakhir berada di luar zona berisiko tinggi.
+                </span>
+              </CardContent>
+            )}
           </Card>
 
           <Card className="gap-0 overflow-hidden">
             <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-border p-4 sm:p-5">
               <div className="grid gap-1">
                 <CardTitle className="flex items-center gap-2 text-lg">
-                  <ClipboardCheck size={18} className="text-muted-foreground" aria-hidden="true" />
-                  Event keselamatan terbaru
+                  <ClipboardCheck
+                    size={18}
+                    className="text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  Event geofence terbaru
                 </CardTitle>
                 <CardDescription className="text-sm">
-                  Data event 24 jam terakhir dari Supabase
+                  Perpindahan masuk dan keluar zona 24 jam terakhir
                 </CardDescription>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => onNavigate('audit')}>
-                Lihat audit <ArrowRight />
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('map')}>
+                Lihat di peta <ArrowRight />
               </Button>
             </CardHeader>
-            {events.length ? (
+            {safetyEvents.length ? (
               <CardContent className="grid gap-0 px-4 sm:px-5">
-                {events.slice(0, 5).map((event) => {
-                  const worker = workers.find((record) => record.deviceId === event.deviceId)
+                {safetyEvents.slice(0, 6).map((event) => {
+                  const worker = workers.find(
+                    (record) => record.deviceId === event.deviceId,
+                  )
+                  const isDanger = event.type.includes('DANGER')
+                  const isWarning = event.type.includes('WARNING')
                   return (
                     <article
                       key={event.eventId}
                       className="grid gap-2 border-b border-border py-3 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
                     >
                       <div className="grid gap-1">
-                        <strong className="text-sm font-medium text-foreground">
-                          {event.type.replaceAll('_', ' ')}
-                        </strong>
-                        <span className="text-sm text-muted-foreground">
-                          {worker?.fullName ?? event.deviceId}
-                          {event.zoneId ? ` · ${event.zoneId} v${event.zoneVersion ?? '—'}` : ''}
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                              isDanger
+                                ? alertBadgeClasses('DANGER')
+                                : isWarning
+                                  ? alertBadgeClasses('WARNING')
+                                  : alertBadgeClasses('SAFE')
+                            }`}
+                          >
+                            {event.type.replaceAll('_', ' ')}
+                          </span>
+                          <strong className="text-sm font-medium text-foreground">
+                            {worker?.fullName ?? event.deviceId}
+                          </strong>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {event.zoneId
+                            ? `Zona ${event.zoneId} v${event.zoneVersion ?? '—'}`
+                            : event.deviceId}
                         </span>
                       </div>
-                      <time className="text-sm text-muted-foreground" dateTime={event.timestamp}>
+                      <time
+                        className="text-xs text-muted-foreground"
+                        dateTime={event.timestamp}
+                      >
                         {formatTime(event.timestamp)}
                       </time>
                     </article>
@@ -221,20 +463,24 @@ export function OverviewPage({
               </CardContent>
             ) : (
               <CardContent className="grid min-h-32 place-content-center justify-items-center gap-2 p-5 text-center">
-                <ClipboardCheck size={22} className="text-muted-foreground" aria-hidden="true" />
+                <ClipboardCheck
+                  size={22}
+                  className="text-muted-foreground"
+                  aria-hidden="true"
+                />
                 <strong className="text-sm font-medium text-foreground">
                   {operationalStatus === 'loading'
-                    ? 'Memuat event keselamatan...'
-                    : 'Belum ada event keselamatan terbaru'}
+                    ? 'Memuat event geofence...'
+                    : 'Belum ada event geofence terbaru'}
                 </strong>
-                <span className="max-w-md text-sm text-muted-foreground">
-                  Event akan muncul setelah perangkat mengirim data ke public.event.
+                <span className="max-w-md text-xs text-muted-foreground">
+                  Event akan tercatat otomatis saat perangkat masuk atau keluar polygon zona.
                 </span>
               </CardContent>
             )}
             <CardFooter className="border-t border-border pt-3">
-              <span className="text-sm text-muted-foreground">
-                Sumber: public.event · maksimal 100 event terakhir
+              <span className="text-xs text-muted-foreground">
+                Sumber: public.event · 24 jam terakhir
               </span>
             </CardFooter>
           </Card>
@@ -242,70 +488,13 @@ export function OverviewPage({
 
         <aside className="grid content-start gap-4">
           <Card className="gap-0">
-            <CardHeader className="flex flex-row items-start justify-between gap-3 p-4 sm:p-5">
-              <div className="grid gap-1">
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <Users size={18} className="text-muted-foreground" aria-hidden="true" />
-                  Personel aktif
-                </CardTitle>
-                <CardDescription className="text-sm">
-                  Roster dari public.worker
-                </CardDescription>
-              </div>
-              <span className="grid min-w-8 place-items-center rounded-md border border-border bg-muted px-2 py-1 font-mono text-sm text-muted-foreground">
-                {dataStatus === 'loaded' ? activeWorkers.length : '—'}
-              </span>
-            </CardHeader>
-            <CardContent className="grid gap-2 px-4 pb-4 sm:px-5 sm:pb-5">
-              {activeWorkers.slice(0, 4).map((worker) => (
-                <article
-                  className="grid gap-2 rounded-lg border border-border bg-background/40 p-3"
-                  key={worker.id}
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-3">
-                    <WorkerStatusBadge active={worker.active} />
-                    <span className="truncate text-sm text-muted-foreground">
-                      {worker.deviceId ?? 'Belum ada assignment aktif'}
-                    </span>
-                  </div>
-                  <div className="grid gap-1">
-                    <strong className="truncate text-sm font-medium text-foreground">
-                      {worker.fullName}
-                    </strong>
-                    <span className="truncate text-sm text-muted-foreground">
-                      {worker.roleTitle || worker.company || 'Informasi jabatan tidak tersedia'}
-                    </span>
-                  </div>
-                </article>
-              ))}
-              {dataStatus !== 'loaded' && (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  {dataStatus === 'loading'
-                    ? 'Memuat data personel...'
-                    : 'Data personel tidak tersedia.'}
-                </p>
-              )}
-              {dataStatus === 'loaded' && activeWorkers.length === 0 && (
-                <p className="py-8 text-center text-sm text-muted-foreground">
-                  Tidak ada personel aktif.
-                </p>
-              )}
-            </CardContent>
-            <CardFooter className="border-t border-border pt-3">
-              <Button
-                variant="ghost"
-                className="w-full justify-between"
-                onClick={() => onNavigate('presence')}
-              >
-                Lihat daftar personel <ArrowRight />
-              </Button>
-            </CardFooter>
-          </Card>
-
-          <Card className="gap-0">
             <CardHeader className="p-4 sm:p-5">
               <CardTitle className="flex items-center gap-2 text-lg">
-                <ClipboardCheck size={18} className="text-muted-foreground" aria-hidden="true" />
+                <ClipboardCheck
+                  size={18}
+                  className="text-muted-foreground"
+                  aria-hidden="true"
+                />
                 Akses cepat
               </CardTitle>
             </CardHeader>
@@ -320,9 +509,11 @@ export function OverviewPage({
                   <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-muted text-muted-foreground">
                     <Icon size={16} aria-hidden="true" />
                   </span>
-                  <span className="grid min-w-0 flex-1 gap-1 whitespace-normal text-left">
-                    <strong className="text-sm font-medium text-foreground">{label}</strong>
-                    <small className="text-sm font-normal text-muted-foreground">
+                  <span className="grid min-w-0 flex-1 gap-0.5 whitespace-normal text-left">
+                    <strong className="text-sm font-medium text-foreground">
+                      {label}
+                    </strong>
+                    <small className="text-xs font-normal text-muted-foreground">
                       {description}
                     </small>
                   </span>
@@ -331,41 +522,75 @@ export function OverviewPage({
               ))}
             </CardContent>
           </Card>
+
+          <Card className="gap-0">
+            <CardHeader className="flex flex-row items-start justify-between gap-3 p-4 sm:p-5">
+              <div className="grid gap-1">
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <Users
+                    size={18}
+                    className="text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  Personel aktif
+                </CardTitle>
+                <CardDescription className="text-sm">
+                  Ringkasan roster & perangkat shift
+                </CardDescription>
+              </div>
+              <span className="grid min-w-8 place-items-center rounded-md border border-border bg-muted px-2 py-1 font-mono text-sm text-muted-foreground">
+                {dataStatus === 'loaded' ? activeWorkers.length : '—'}
+              </span>
+            </CardHeader>
+            <CardContent className="grid gap-2 px-4 pb-4 sm:px-5 sm:pb-5">
+              {activeWorkers.slice(0, 4).map((worker) => (
+                <article
+                  className="grid gap-1.5 rounded-lg border border-border bg-background/40 p-3"
+                  key={worker.id}
+                >
+                  <div className="flex min-w-0 items-center justify-between gap-3">
+                    <WorkerStatusBadge active={worker.active} />
+                    <span className="truncate font-mono text-xs text-muted-foreground">
+                      {worker.deviceId ?? 'Belum ditugaskan'}
+                    </span>
+                  </div>
+                  <div className="grid gap-0.5">
+                    <strong className="truncate text-sm font-medium text-foreground">
+                      {worker.fullName}
+                    </strong>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {worker.roleTitle ||
+                        worker.company ||
+                        'Informasi jabatan tidak tersedia'}
+                    </span>
+                  </div>
+                </article>
+              ))}
+              {dataStatus !== 'loaded' && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {dataStatus === 'loading'
+                    ? 'Memuat data personel...'
+                    : 'Data personel tidak tersedia.'}
+                </p>
+              )}
+              {dataStatus === 'loaded' && activeWorkers.length === 0 && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  Tidak ada personel aktif.
+                </p>
+              )}
+            </CardContent>
+            <CardFooter className="border-t border-border pt-3">
+              <Button
+                variant="ghost"
+                className="w-full justify-between"
+                onClick={() => onNavigate('presence')}
+              >
+                Lihat daftar personel <ArrowRight />
+              </Button>
+            </CardFooter>
+          </Card>
         </aside>
       </div>
-
-      <Card className="gap-0 overflow-hidden">
-        <CardHeader className="flex flex-col justify-between gap-3 border-b border-border p-4 sm:flex-row sm:items-start sm:gap-4 sm:p-5">
-          <div className="grid gap-1">
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Users size={18} className="text-muted-foreground" aria-hidden="true" />
-              Personel terdaftar
-            </CardTitle>
-            <CardDescription className="text-sm">
-              Data personel dan assignment aktif dari Supabase
-            </CardDescription>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="outline" size="sm" onClick={onExport} disabled={dataStatus !== 'loaded'}>
-              <ArrowDownToLine /> Ekspor CSV
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('presence')}>
-              Buka roster <ArrowRight />
-            </Button>
-          </div>
-        </CardHeader>
-        {dataStatus === 'loaded' && workers.length > 0 ? (
-          <WorkerTable workers={workers.slice(0, 5)} />
-        ) : (
-          <CardContent className="grid min-h-36 place-content-center justify-items-center gap-2 p-5 text-center text-sm text-muted-foreground">
-            {dataStatus === 'loading'
-              ? 'Memuat data personel...'
-              : dataStatus === 'error'
-                ? 'Data worker belum tersedia.'
-                : 'Belum ada personel terdaftar.'}
-          </CardContent>
-        )}
-      </Card>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-﻿export type Json =
+export type Json =
   | string
   | number
   | boolean
@@ -591,6 +591,7 @@ export type Database = {
             Returns: string
           }
       archive_zone: { Args: { p_id: string }; Returns: undefined }
+      delete_zone: { Args: { p_id: string }; Returns: undefined }
       disablelongtransactions: { Args: never; Returns: string }
       dropgeometrycolumn:
         | {

@@ -85,7 +85,6 @@ export function WorkerTable({ workers, onEdit, onDelete }: Props) {
                       size="icon-sm"
                       onClick={() => onEdit(worker)}
                       aria-label={`Edit ${worker.fullName}`}
-                      className="text-black dark:text-secondary-foreground!"
                     >
                       <Edit size={14} />
                     </Button>
@@ -96,7 +95,6 @@ export function WorkerTable({ workers, onEdit, onDelete }: Props) {
                       size="icon-sm"
                       onClick={() => onDelete(worker)}
                       aria-label={`Hapus ${worker.fullName}`}
-                      className="text-black dark:text-red-300!"
                     >
                       <Trash2 size={14} />
                     </Button>

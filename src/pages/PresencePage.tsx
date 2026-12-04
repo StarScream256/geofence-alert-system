@@ -6,7 +6,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Shield,
   X,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -291,7 +290,6 @@ export function PresencePage({
             size="lg"
             onClick={onReload}
             disabled={dataStatus === 'loading'}
-            className="dark:text-secondary-foreground!"
           >
             <RefreshCw size={14} />
             Perbarui
@@ -302,7 +300,6 @@ export function PresencePage({
             size="lg"
             onClick={onExport}
             disabled={dataStatus === 'loading'}
-            className="dark:text-secondary-foreground!"
           >
             <ArrowDownToLine size={14} />
             Ekspor CSV
@@ -319,7 +316,7 @@ export function PresencePage({
           </Button>
         </div>
 
-        <div className="privacy-strip">
+        {/* <div className="privacy-strip">
           <Shield size={14} />
           Roster berasal dari <code>public.worker</code>; perangkat
           dan shift dari assignment aktif serta{' '}
@@ -334,7 +331,7 @@ export function PresencePage({
           >
             Tentang data
           </button>
-        </div>
+        </div> */}
 
         <WorkerTable
           workers={workers}
@@ -406,7 +403,7 @@ export function PresencePage({
             aria-hidden="true"
           />
 
-          <div className="relative bg-panel border border-border rounded-xl p-5 shadow-2xl w-full max-w-md animate-in fade-in zoom-in duration-200">
+          <div className="relative w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl animate-in fade-in zoom-in duration-200">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-semibold text-foreground">
                 {formMode === 'create'
@@ -520,7 +517,6 @@ export function PresencePage({
                     }
                   }}
                   disabled={saving}
-                  className="text-black! dark:text-secondary-foreground!"
                 >
                   Batal
                 </Button>

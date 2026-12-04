@@ -333,6 +333,11 @@ export async function archiveZone(zoneId: string): Promise<void> {
   if (error) throw error
 }
 
+export async function deleteZone(zoneId: string): Promise<void> {
+  const { error } = await supabase.rpc('delete_zone', { p_id: zoneId })
+  if (error) throw error
+}
+
 export function isCurrentZone(zone: Zone, now = Date.now()): boolean {
   return (
     zone.status === 'ACTIVE' &&

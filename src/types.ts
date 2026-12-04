@@ -8,6 +8,7 @@ export type PageKey =
   | 'muster'
   | 'analytics'
   | 'audit'
+  | 'settings'
 
 export type Worker = {
   id: string

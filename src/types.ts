@@ -72,16 +72,26 @@ export type ActiveAssignment = {
 
 export type CurrentPosition = {
   deviceId: string
-  workerId: string
+  workerId: string | null
   fullName: string
   roleTitle: string | null
   company: string | null
-  shiftStart: string
+  shiftStart: string | null
   shiftEnd: string | null
   battery: number | null
   lastSeen: string | null
   zonesVersionSynced: number | null
   deviceState: string | null
+  timestamp: string
+  geometry: PointGeometry
+  accuracy: number
+  isFresh?: boolean
+  alertLevel?: 'DANGER' | 'WARNING' | 'SAFE'
+  zoneLabels?: string[]
+}
+
+export type LatestDeviceFix = {
+  deviceId: string
   timestamp: string
   geometry: PointGeometry
   accuracy: number
@@ -117,9 +127,10 @@ export type OperationalSnapshot = {
   assignments: ActiveAssignment[]
   devices: Device[]
   positions: CurrentPosition[]
+  latestFixes: LatestDeviceFix[]
   events: SafetyEvent[]
   resourceErrors: Partial<
-    Record<'zones' | 'assignments' | 'devices' | 'positions' | 'events', string>
+    Record<'zones' | 'assignments' | 'devices' | 'positions' | 'latestFixes' | 'events', string>
   >
   errors: string[]
 }

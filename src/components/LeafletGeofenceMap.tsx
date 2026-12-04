@@ -23,6 +23,8 @@ type Props = {
   events?: SafetyEvent[]
   editable?: boolean
   focusZone?: { id: string; request: number } | null
+  focusPosition?: { latitude: number; longitude: number; request: number } | null
+  onZoneClick?: (zoneId: string) => void
   onDraw?: (geometry: GeofenceGeometry) => void
   onGeometryChange?: (zoneId: string, geometry: GeofenceGeometry) => void
   
@@ -115,6 +117,13 @@ function eventColor(type: string): string {
   return '#526c87'
 }
 
+function positionColor(level?: CurrentPosition['alertLevel']): string {
+  if (level === 'DANGER') return '#ff8580'
+  if (level === 'WARNING') return '#ffb84f'
+  if (level === 'SAFE') return '#48d5a3'
+  return '#7898bc'
+}
+
 function focusPolygon(map: L.Map, layer: L.Polygon) {
   map.flyToBounds(layer.getBounds(), { padding: [40, 40], maxZoom: 18 })
 }
@@ -125,6 +134,8 @@ export function LeafletGeofenceMap({
   events = [],
   editable = false,
   focusZone = null,
+  focusPosition = null,
+  onZoneClick,
   onDraw,
   onGeometryChange,
 
@@ -143,12 +154,14 @@ export function LeafletGeofenceMap({
   const onDrawRef = useRef(onDraw)
   const onGeometryChangeRef = useRef(onGeometryChange)
   const onPositionSelectRef = useRef(onPositionSelect)
+  const onZoneClickRef = useRef(onZoneClick)
   const selectedMarkerRef = useRef<L.Marker | null>(null)
 
   useEffect(() => {
     onPositionSelectRef.current = onPositionSelect
     onDrawRef.current = onDraw
     onGeometryChangeRef.current = onGeometryChange
+    onZoneClickRef.current = onZoneClick
   })
 
   useEffect(() => {
@@ -241,6 +254,7 @@ export function LeafletGeofenceMap({
       layer.bindTooltip(`${zone.kind} · ${zone.id}`, { sticky: true })
       layer.on('click', () => {
         focusPolygon(map, layer)
+        onZoneClickRef.current?.(zone.id)
       })
       zoneIdsRef.current.set(layer, zone.id)
       if (editable) {
@@ -257,16 +271,33 @@ export function LeafletGeofenceMap({
 
     positions.forEach((position) => {
       const [longitude, latitude] = position.geometry.coordinates
+      const fillColor = positionColor(position.alertLevel)
+      const halo = L.circleMarker([latitude, longitude], {
+        radius: 13,
+        color: fillColor,
+        weight: 1.5,
+        opacity: 0.65,
+        fillColor,
+        fillOpacity: 0.22,
+        interactive: false,
+      })
+      const zoneSummary =
+        position.zoneLabels && position.zoneLabels.length > 0
+          ? ` · Zona: ${position.zoneLabels.join(', ')}`
+          : ' · Di luar zona'
+      const batterySummary =
+        position.battery !== null ? ` · Baterai ${position.battery}%` : ''
       const marker = L.circleMarker([latitude, longitude], {
-        radius: 7,
-        color: '#dce5ee',
-        weight: 2,
-        fillColor: '#7898bc',
-        fillOpacity: 0.9,
+        radius: 8,
+        color: '#07121d',
+        weight: 2.5,
+        fillColor,
+        fillOpacity: 1,
       }).bindTooltip(
-        `${position.fullName} · ${position.deviceId} · ±${Math.round(position.accuracy)} m`,
+        `${position.fullName} (${position.deviceId})${batterySummary} · ±${Math.round(position.accuracy)} m${zoneSummary}`,
         { direction: 'top' },
       )
+      liveLayers.addLayer(halo)
       liveLayers.addLayer(marker)
       bounds.extend([latitude, longitude])
     })
@@ -303,6 +334,15 @@ export function LeafletGeofenceMap({
       }
     })
   }, [focusZone, zones])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !focusPosition) return
+
+    map.flyTo([focusPosition.latitude, focusPosition.longitude], 17, {
+      duration: 0.6,
+    })
+  }, [focusPosition])
 
   useEffect(() => {
     const map = mapRef.current

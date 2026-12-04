@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ChevronDown,
-  CircleHelp,
   Clock3,
   LogOut,
   MapPin,
@@ -48,7 +47,7 @@ import type {
 
 const titleByPage: Record<PageKey, { title: string; subtitle: string }> = {
   overview: {
-    title: 'Ikhtisar operasional',
+    title: 'Overview operasional',
     subtitle: 'Status personel, perangkat, zona, dan event dari Supabase',
   },
   map: {
@@ -105,6 +104,7 @@ const emptyOperationalSnapshot: OperationalSnapshot = {
   assignments: [],
   devices: [],
   positions: [],
+  latestFixes: [],
   events: [],
   resourceErrors: {},
   errors: [],
@@ -457,16 +457,19 @@ function Dashboard({
 
   const zoneDataStatus = getResourceStatus('zones')
   const positionDataStatus = getResourceStatus('positions')
+  const latestFixDataStatus = getResourceStatus('latestFixes')
   const eventDataStatus = getResourceStatus('events')
   const assignmentDataStatus = getResourceStatus('assignments')
 
   const mapDataStatus =
     zoneDataStatus === 'loading' ||
     positionDataStatus === 'loading' ||
+    latestFixDataStatus === 'loading' ||
     eventDataStatus === 'loading'
       ? 'loading'
       : zoneDataStatus === 'error' ||
           positionDataStatus === 'error' ||
+          latestFixDataStatus === 'error' ||
           eventDataStatus === 'error'
         ? 'error'
         : 'loaded'
@@ -761,12 +764,8 @@ function Dashboard({
         <main className="main-content">
           <div className="page-heading">
             <div>
-              <div className="eyebrow">
-                <span className="eyebrow-dot" /> SAFEZONE CONTROL{' '}
-                <span className="eyebrow-divider">/</span> POC
-              </div>
               <h1>{pageInfo.title}</h1>
-              <p>{pageInfo.subtitle}</p>
+              {/* <p>{pageInfo.subtitle}</p> */}
             </div>
 
             <div className="heading-tools">
@@ -779,7 +778,7 @@ function Dashboard({
                     : 'Data operasional'}
               </span>
 
-              <button
+              {/* <button
                 className="icon-button"
                 aria-label="Bantuan"
                 onClick={() =>
@@ -789,7 +788,7 @@ function Dashboard({
                 }
               >
                 <CircleHelp size={17} />
-              </button>
+              </button> */}
             </div>
           </div>
 
@@ -814,6 +813,10 @@ function Dashboard({
             <MapPage
               zones={activeZones}
               positions={operationalSnapshot.positions}
+              latestFixes={operationalSnapshot.latestFixes}
+              devices={devices}
+              assignments={operationalSnapshot.assignments}
+              workers={workers}
               events={operationalSnapshot.events}
               dataStatus={mapDataStatus}
               onNavigate={setActivePage}
@@ -844,7 +847,10 @@ function Dashboard({
               assignments={operationalSnapshot.assignments}
               workers={workers}
               zones={operationalSnapshot.zones}
-              onRefresh={refreshDevices}
+              onRefresh={async () => {
+                refreshOperationalData()
+                await refreshDevices()
+              }}
               dataStatus={
                 workerLoad.status === 'loading' ||
                 deviceLoad.status === 'loading' ||

@@ -170,14 +170,14 @@ export function VirtualDeviceSimulator({
               <div className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3">
                 <div>
                   <p className="text-xs text-muted-foreground">Latitude</p>
-                  <p className="text-sm font-medium">
+                  <p className="text-sm font-medium dark:text-primary">
                     {selectedPosition.latitude.toFixed(6)}
                   </p>
                 </div>
 
                 <div>
                   <p className="text-xs text-muted-foreground">Longitude</p>
-                  <p className="text-sm font-medium">
+                  <p className="text-sm font-medium dark:text-primary">
                     {selectedPosition.longitude.toFixed(6)}
                   </p>
                 </div>
@@ -196,8 +196,8 @@ export function VirtualDeviceSimulator({
             </div>
 
             <p className="mt-1 text-xs text-muted-foreground">
-              Parameter ini belum dikirim ke database. Tahap ini hanya
-              menyiapkan konfigurasi simulasi perangkat.
+              Telemetry simulasi akan disimpan ke Supabase, dievaluasi terhadap
+              polygon zona aktif, dan ditampilkan di halaman Peta situasional.
             </p>
           </div>
 

@@ -1,8 +1,5 @@
 import {
   Activity,
-  ClipboardCheck,
-  FileText,
-  Gauge,
   Layers3,
   Map,
   PanelLeftClose,
@@ -10,22 +7,21 @@ import {
   Radio,
   Settings,
   Shield,
-  Siren,
   Users,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { PageKey } from '../types'
 
 const navItems: { key: PageKey; label: string; icon: LucideIcon }[] = [
-  { key: 'overview', label: 'Ikhtisar', icon: Activity },
+  { key: 'overview', label: 'Overview', icon: Activity },
   { key: 'map', label: 'Peta situasional', icon: Map },
   { key: 'zones', label: 'Zona geofence', icon: Layers3 },
   { key: 'presence', label: 'Personel', icon: Users },
   { key: 'devices', label: 'Perangkat', icon: Radio },
-  { key: 'clearance', label: 'Clearance', icon: ClipboardCheck },
-  { key: 'muster', label: 'Roll-call', icon: Siren },
-  { key: 'analytics', label: 'Analitik', icon: Gauge },
-  { key: 'audit', label: 'Audit & privasi', icon: FileText },
+  // { key: 'clearance', label: 'Clearance', icon: ClipboardCheck },
+  // { key: 'muster', label: 'Roll-call', icon: Siren },
+  // { key: 'analytics', label: 'Analitik', icon: Gauge },
+  // { key: 'audit', label: 'Audit & privasi', icon: FileText },
 ]
 
 interface AppSidebarProps {
@@ -90,10 +86,10 @@ export function AppSidebar({
           </button>
         </div>
 
-        <div className="sidebar-version">
+        {/* <div className="sidebar-version">
           <span>POC</span>
           <span>v0.1</span>
-        </div>
+        </div> */}
         <nav id="app-primary-navigation" className="side-nav" aria-label="Navigasi utama">
           {navItems.map(({ key, label, icon: Icon }) => (
             <button

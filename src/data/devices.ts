@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient'
-import type { Device } from '../types'
+import type { ActiveAssignment, Device } from '../types'
 import type { DeviceRow } from '../lib/database.rows'
 
 export type SimulateDeviceTelemetryInput = {
@@ -7,6 +7,13 @@ export type SimulateDeviceTelemetryInput = {
   battery: number
   latitude: number
   longitude: number
+}
+
+export type AssignDeviceInput = {
+  deviceId: string
+  workerId: string
+  shiftEnd?: string | null
+  existingAssignment?: ActiveAssignment | null
 }
 
 export async function fetchDevices(): Promise<Device[]> {
@@ -110,4 +117,67 @@ export async function simulateDeviceTelemetry(
   if (error) throw error
 
   return data
+}
+
+export async function endDeviceAssignment(
+  assignment: Pick<ActiveAssignment, 'id' | 'shiftStart'>,
+): Promise<void> {
+  const shiftStartMs = Date.parse(assignment.shiftStart)
+  const endMs = Number.isFinite(shiftStartMs)
+    ? Math.max(Date.now(), shiftStartMs + 1000)
+    : Date.now()
+
+  const { error } = await supabase
+    .from('assignment')
+    .update({ shift_end: new Date(endMs).toISOString() })
+    .eq('id', assignment.id)
+
+  if (error) throw error
+}
+
+export async function assignDeviceToWorker({
+  deviceId,
+  workerId,
+  shiftEnd = null,
+  existingAssignment = null,
+}: AssignDeviceInput): Promise<void> {
+  const existingStartMs = existingAssignment
+    ? Date.parse(existingAssignment.shiftStart)
+    : NaN
+  const startMs =
+    existingAssignment && Number.isFinite(existingStartMs)
+      ? Math.max(Date.now(), existingStartMs + 1000)
+      : Date.now()
+
+  if (shiftEnd) {
+    const endMs = Date.parse(shiftEnd)
+    if (!Number.isFinite(endMs) || endMs <= startMs) {
+      throw new Error('Waktu akhir shift harus lebih besar dari waktu mulai sekarang.')
+    }
+  }
+
+  const startIso = new Date(startMs).toISOString()
+
+  if (existingAssignment) {
+    const { error: endError } = await supabase
+      .from('assignment')
+      .update({ shift_end: startIso })
+      .eq('id', existingAssignment.id)
+
+    if (endError) throw endError
+  }
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  const { error: insertError } = await supabase.from('assignment').insert({
+    device_id: deviceId,
+    worker_id: workerId,
+    shift_start: startIso,
+    shift_end: shiftEnd,
+    verified_by: user?.id ?? null,
+  })
+
+  if (insertError) throw insertError
 }

@@ -1,6 +1,15 @@
 
 import { useState } from 'react'
-import { Battery, Radio, Plus, Trash2, X, MapPin } from 'lucide-react'
+import {
+  Battery,
+  MapPin,
+  Plus,
+  Radio,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Card,
@@ -12,12 +21,19 @@ import {
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DeviceAssignmentDialog } from '../components/devices/DeviceAssignmentDialog'
 import {
   VirtualDeviceSimulator,
   type VirtualDeviceTelemetry,
 } from '../components/devices/VirtualDeviceSimulator'
 import { isDeviceRecentlySeen } from '../data/operational'
-import { createDevice, deleteDevice, simulateDeviceTelemetry } from '../data/devices'
+import {
+  assignDeviceToWorker,
+  createDevice,
+  deleteDevice,
+  endDeviceAssignment,
+  simulateDeviceTelemetry,
+} from '../data/devices'
 import type { ActiveAssignment, Device, Worker, Zone } from '../types'
 
 type Props = {
@@ -49,6 +65,8 @@ export function DevicesPage({
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [simulatorDeviceId, setSimulatorDeviceId] = useState<string | null>(null)
   const [simulatorSaving, setSimulatorSaving] = useState(false)
+  const [assignDeviceId, setAssignDeviceId] = useState<string | null>(null)
+  const [assignSaving, setAssignSaving] = useState(false)
 
   const assignmentsByDevice = new Map<string, ActiveAssignment>()
 
@@ -187,6 +205,84 @@ export function DevicesPage({
       setSimulatorSaving(false)
     }
   }
+
+  async function handleAssignSubmit(values: {
+    workerId: string
+    shiftEnd: string | null
+  }) {
+    if (!assignDeviceId) return
+
+    const existingAssignment = assignmentsByDevice.get(assignDeviceId) ?? null
+    const targetWorker = workersById.get(values.workerId)
+
+    setAssignSaving(true)
+
+    try {
+      await assignDeviceToWorker({
+        deviceId: assignDeviceId,
+        workerId: values.workerId,
+        shiftEnd: values.shiftEnd,
+        existingAssignment,
+      })
+
+      await onRefresh()
+
+      setAssignDeviceId(null)
+
+      toast.success('Penugasan perangkat diperbarui', {
+        description: `${assignDeviceId} kini ditugaskan ke ${targetWorker?.fullName ?? 'personel terpilih'}.`,
+      })
+    } catch (error) {
+      console.error('Gagal menugaskan perangkat:', error)
+
+      toast.error('Gagal menugaskan perangkat', {
+        description:
+          error instanceof Error
+            ? error.message
+            : 'Terjadi kesalahan saat menyimpan penugasan perangkat.',
+      })
+    } finally {
+      setAssignSaving(false)
+    }
+  }
+
+  async function handleEndAssignment() {
+    if (!assignDeviceId) return
+
+    const existingAssignment = assignmentsByDevice.get(assignDeviceId)
+    if (!existingAssignment) return
+
+    setAssignSaving(true)
+
+    try {
+      await endDeviceAssignment(existingAssignment)
+      await onRefresh()
+
+      setAssignDeviceId(null)
+
+      toast.success('Shift perangkat diakhiri', {
+        description: `${assignDeviceId} kini tidak lagi ditugaskan ke personel.`,
+      })
+    } catch (error) {
+      console.error('Gagal mengakhiri penugasan perangkat:', error)
+
+      toast.error('Gagal mengakhiri shift', {
+        description:
+          error instanceof Error
+            ? error.message
+            : 'Terjadi kesalahan saat mengakhiri shift perangkat.',
+      })
+    } finally {
+      setAssignSaving(false)
+    }
+  }
+
+  const activeAssignDialogAssignment = assignDeviceId
+    ? (assignmentsByDevice.get(assignDeviceId) ?? null)
+    : null
+  const activeAssignDialogWorker = activeAssignDialogAssignment
+    ? (workersById.get(activeAssignDialogAssignment.workerId) ?? null)
+    : null
 
 
   return (
@@ -348,24 +444,49 @@ export function DevicesPage({
                       </td>
 
                       <td className="px-4 py-3">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon-sm"
-                          title="Simulasikan perangkat"
-                          onClick={() => setSimulatorDeviceId(device.id)}
-                        >
-                          <MapPin size={15} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          disabled={deletingId === device.id}
-                          onClick={() => setDeleteTarget(device.id)}
-                          aria-label={`Hapus perangkat ${device.id}`}
-                        >
-                          <Trash2 size={16} className="text-destructive" />
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon-sm"
+                            title={
+                              assignment
+                                ? 'Kelola atau ganti penugasan personel'
+                                : 'Tugaskan perangkat ke personel'
+                            }
+                            aria-label={
+                              assignment
+                                ? `Kelola penugasan perangkat ${device.id}`
+                                : `Tugaskan perangkat ${device.id}`
+                            }
+                            onClick={() => setAssignDeviceId(device.id)}
+                          >
+                            {assignment ? (
+                              <UserCheck size={15} />
+                            ) : (
+                              <UserPlus size={15} />
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon-sm"
+                            title="Simulasikan perangkat"
+                            aria-label={`Simulasikan perangkat ${device.id}`}
+                            onClick={() => setSimulatorDeviceId(device.id)}
+                          >
+                            <MapPin size={15} />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={deletingId === device.id}
+                            onClick={() => setDeleteTarget(device.id)}
+                            aria-label={`Hapus perangkat ${device.id}`}
+                          >
+                            <Trash2 size={16} className="text-destructive" />
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -417,6 +538,22 @@ export function DevicesPage({
           if (!simulatorSaving) setSimulatorDeviceId(null)
         }}
         onSubmit={handleSimulationSubmit}
+      />
+
+      <DeviceAssignmentDialog
+        key={assignDeviceId ?? 'closed'}
+        open={assignDeviceId !== null}
+        deviceId={assignDeviceId ?? ''}
+        currentAssignment={activeAssignDialogAssignment}
+        currentWorker={activeAssignDialogWorker}
+        workers={workers}
+        activeAssignments={assignments}
+        saving={assignSaving}
+        onClose={() => {
+          if (!assignSaving) setAssignDeviceId(null)
+        }}
+        onAssign={handleAssignSubmit}
+        onEndAssignment={handleEndAssignment}
       />
     </div>
   )

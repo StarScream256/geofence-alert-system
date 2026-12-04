@@ -6,6 +6,7 @@ import type {
   CurrentPosition,
   Device,
   GeofenceGeometry,
+  LatestDeviceFix,
   OperationalSnapshot,
   PointGeometry,
   Position,
@@ -218,6 +219,57 @@ export async function fetchCurrentPositions(): Promise<CurrentPosition[]> {
   })
 }
 
+export async function fetchLatestDeviceFixes(): Promise<LatestDeviceFix[]> {
+  const { data, error } = await supabase
+    .from('fix_log')
+    .select('device_id, ts, geom, acc')
+    .order('ts', { ascending: false })
+    .limit(500)
+    .geojson()
+
+  if (error) throw error
+
+  if (!isRecord(data) || !Array.isArray(data.features)) {
+    throw new Error('Supabase tidak mengembalikan GeoJSON FeatureCollection untuk public.fix_log.')
+  }
+
+  const latestByDevice = new Map<string, LatestDeviceFix>()
+
+  data.features.forEach((feature, index) => {
+    if (!isRecord(feature) || !isRecord(feature.properties)) return
+
+    const properties = feature.properties
+    const deviceId = properties.device_id
+    const timestamp = properties.ts
+    const accuracy = properties.acc
+
+    if (
+      typeof deviceId !== 'string' ||
+      typeof timestamp !== 'string' ||
+      typeof accuracy !== 'number'
+    ) {
+      return
+    }
+
+    if (latestByDevice.has(deviceId)) return
+
+    const geometry = parsePointGeometry(
+      (feature.geometry ?? null) as Json | null,
+      `${deviceId}#${index}`,
+    )
+    if (!geometry) return
+
+    latestByDevice.set(deviceId, {
+      deviceId,
+      timestamp,
+      geometry,
+      accuracy,
+    })
+  })
+
+  return Array.from(latestByDevice.values())
+}
+
 export async function fetchRecentSafetyEvents(): Promise<SafetyEvent[]> {
   const { data, error } = await supabase.rpc('get_recent_safety_events')
   if (error) throw error
@@ -324,6 +376,7 @@ export async function fetchOperationalSnapshot(): Promise<OperationalSnapshot> {
     fetchActiveAssignments(),
     fetchDevices(),
     fetchCurrentPositions(),
+    fetchLatestDeviceFixes(),
     fetchRecentSafetyEvents(),
   ] as const)
   const errors: string[] = []
@@ -347,13 +400,21 @@ export async function fetchOperationalSnapshot(): Promise<OperationalSnapshot> {
     return []
   }
 
-  const [zoneResult, assignmentResult, deviceResult, positionResult, eventResult] = resources
+  const [
+    zoneResult,
+    assignmentResult,
+    deviceResult,
+    positionResult,
+    latestFixResult,
+    eventResult,
+  ] = resources
 
   return {
     zones: readResource(zoneResult, 'zones', 'Zona geofence'),
     assignments: readResource(assignmentResult, 'assignments', 'Assignment aktif'),
     devices: readResource(deviceResult, 'devices', 'Perangkat'),
     positions: readResource(positionResult, 'positions', 'Posisi perangkat'),
+    latestFixes: readResource(latestFixResult, 'latestFixes', 'Riwayat posisi terakhir'),
     events: readResource(eventResult, 'events', 'Event keselamatan'),
     resourceErrors,
     errors,

@@ -24,7 +24,9 @@ import { MusterPage } from './pages/MusterPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { PresencePage } from './pages/PresencePage'
 import { SettingsPage } from './pages/SettingsPage'
+import { WorkerDashboardPage } from './pages/WorkerDashboardPage'
 import { ZonesPage } from './pages/ZonesPage'
+import type { WorkerPortalState } from './data/workerPortal'
 import {
   useThemePreference,
   type ResolvedTheme,
@@ -131,9 +133,39 @@ function escapeCsvCell(value: string) {
   return `"${safeValue.replaceAll('"', '""')}"`
 }
 
+const WORKER_DEVICE_STORAGE_KEY = 'safezone-worker-device'
+
+function readInitialWorkerDevice(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const fromQuery = params.get('device')?.trim()
+    if (fromQuery) {
+      window.sessionStorage.setItem(WORKER_DEVICE_STORAGE_KEY, fromQuery)
+      return fromQuery
+    }
+    return window.sessionStorage.getItem(WORKER_DEVICE_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function isWorkerPortalQuery(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('portal') === 'worker' || window.location.hash === '#worker'
+  } catch {
+    return false
+  }
+}
+
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
+  const [workerDeviceId, setWorkerDeviceId] = useState<string | null>(() =>
+    readInitialWorkerDevice(),
+  )
+  const [workerInitialState, setWorkerInitialState] =
+    useState<WorkerPortalState | null>(null)
   const { theme, resolvedTheme, systemTheme, setTheme } = useThemePreference()
 
   useEffect(() => {
@@ -165,6 +197,46 @@ function App() {
     }
   }
 
+  const handleWorkerLogin = (deviceId: string, state: WorkerPortalState) => {
+    try {
+      window.sessionStorage.setItem(WORKER_DEVICE_STORAGE_KEY, deviceId)
+    } catch {
+      // Ignore storage error
+    }
+    setWorkerInitialState(state)
+    setWorkerDeviceId(deviceId)
+  }
+
+  const handleWorkerSignOut = () => {
+    try {
+      window.sessionStorage.removeItem(WORKER_DEVICE_STORAGE_KEY)
+    } catch {
+      // Ignore storage error
+    }
+    setWorkerInitialState(null)
+    setWorkerDeviceId(null)
+  }
+
+  if (workerDeviceId) {
+    return (
+      <>
+        <Toaster
+          theme={resolvedTheme}
+          position="top-right"
+          duration={4000}
+          closeButton
+        />
+        <WorkerDashboardPage
+          deviceId={workerDeviceId}
+          initialState={workerInitialState}
+          resolvedTheme={resolvedTheme}
+          onThemeChange={setTheme}
+          onSignOut={handleWorkerSignOut}
+        />
+      </>
+    )
+  }
+
   if (authLoading) {
     return (
       <main
@@ -176,7 +248,15 @@ function App() {
     )
   }
 
-  if (!session) return <LoginPage />
+  if (!session) {
+    return (
+      <LoginPage
+        initialMode={isWorkerPortalQuery() ? 'worker' : 'admin'}
+        resolvedTheme={resolvedTheme}
+        onWorkerLogin={handleWorkerLogin}
+      />
+    )
+  }
 
   return (
     <Dashboard

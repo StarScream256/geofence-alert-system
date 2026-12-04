@@ -759,6 +759,10 @@ export type Database = {
           zone_version: number
         }[]
       }
+      get_worker_portal_state: {
+        Args: { p_device_id: string }
+        Returns: Json
+      }
       get_zones_geojson: {
         Args: never
         Returns: {

@@ -17,10 +17,20 @@ export type SelectedMapPosition = {
   longitude: number
 }
 
+export type EscapeRouteOverlay = {
+  from: Position
+  to: Position
+  distanceMeters: number
+  compassDirection: string
+  bearingDegrees: number
+  alertLevel: 'DANGER' | 'WARNING' | 'SAFE'
+}
+
 type Props = {
   zones: Zone[]
   positions?: CurrentPosition[]
   events?: SafetyEvent[]
+  escapeRoute?: EscapeRouteOverlay | null
   editable?: boolean
   focusZone?: { id: string; request: number } | null
   focusPosition?: { latitude: number; longitude: number; request: number } | null
@@ -132,6 +142,7 @@ export function LeafletGeofenceMap({
   zones,
   positions = [],
   events = [],
+  escapeRoute = null,
   editable = false,
   focusZone = null,
   focusPosition = null,
@@ -316,12 +327,58 @@ export function LeafletGeofenceMap({
       bounds.extend([latitude, longitude])
     })
 
+    if (escapeRoute) {
+      const [fromLng, fromLat] = escapeRoute.from
+      const [toLng, toLat] = escapeRoute.to
+      const routeColor =
+        escapeRoute.alertLevel === 'DANGER' ? '#ef4444' : '#f59e0b'
+
+      const line = L.polyline(
+        [
+          [fromLat, fromLng],
+          [toLat, toLng],
+        ],
+        {
+          color: routeColor,
+          weight: 4,
+          dashArray: '8 6',
+          opacity: 0.95,
+        },
+      )
+
+      const exitHalo = L.circleMarker([toLat, toLng], {
+        radius: 12,
+        color: '#22c55e',
+        weight: 2,
+        fillColor: '#22c55e',
+        fillOpacity: 0.22,
+        interactive: false,
+      })
+
+      const exitTarget = L.circleMarker([toLat, toLng], {
+        radius: 6,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#16a34a',
+        fillOpacity: 1,
+      }).bindTooltip(
+        `Batas keluar terdekat · ${Math.round(escapeRoute.distanceMeters)} m · ${escapeRoute.compassDirection} (${Math.round(escapeRoute.bearingDegrees)}°)`,
+        { permanent: true, direction: 'top', offset: [0, -8] },
+      )
+
+      liveLayers.addLayer(line)
+      liveLayers.addLayer(exitHalo)
+      liveLayers.addLayer(exitTarget)
+      bounds.extend([fromLat, fromLng])
+      bounds.extend([toLat, toLng])
+    }
+
     if (!didInitialFitRef.current && bounds.isValid()) {
       map.invalidateSize({ pan: false })
       map.fitBounds(bounds, { padding: [28, 28], maxZoom: 16 })
       didInitialFitRef.current = true
     }
-  }, [zones, positions, events, editable])
+  }, [zones, positions, events, escapeRoute, editable])
 
   useEffect(() => {
     const map = mapRef.current

@@ -12,6 +12,7 @@ import {
   Navigation,
   Radio,
   RefreshCw,
+  Satellite,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -34,6 +35,7 @@ import {
 } from '../components/LeafletGeofenceMap'
 import {
   fetchWorkerPortalState,
+  reportWorkerGps,
   type WorkerPortalState,
 } from '../data/workerPortal'
 import {
@@ -41,10 +43,11 @@ import {
   findZonesContainingPoint,
   getHighestAlertLevel,
   getZoneAlertLevel,
+  haversineDistanceMeters,
   type ZoneAlertLevel,
 } from '../lib/geofence'
 import type { ResolvedTheme, ThemePreference } from '../lib/theme'
-import type { CurrentPosition } from '../types'
+import type { CurrentPosition, PointGeometry, Position } from '../types'
 
 type Props = {
   deviceId: string
@@ -112,6 +115,44 @@ function alertBadgeClasses(level: ZoneAlertLevel) {
   return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-[#48d5a3]/40 dark:bg-[#48d5a3]/15 dark:text-[#48d5a3]'
 }
 
+type BatteryManagerLike = {
+  level: number
+}
+
+type NavigatorWithExtras = Navigator & {
+  getBattery?: () => Promise<BatteryManagerLike>
+  wakeLock?: {
+    request: (type: 'screen') => Promise<{ release: () => Promise<void> }>
+  }
+}
+
+async function readDeviceBatteryPercent(): Promise<number | null> {
+  try {
+    const nav = navigator as NavigatorWithExtras
+    if (!nav.getBattery) return null
+    const manager = await nav.getBattery()
+    if (typeof manager.level === 'number' && Number.isFinite(manager.level)) {
+      return Math.max(0, Math.min(100, Math.round(manager.level * 100)))
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function formatGpsError(error: GeolocationPositionError): string {
+  if (error.code === error.PERMISSION_DENIED) {
+    return 'Izin akses lokasi ditolak. Aktifkan izin lokasi browser untuk menggunakan GPS HP.'
+  }
+  if (error.code === error.POSITION_UNAVAILABLE) {
+    return 'Sinyal GPS tidak tersedia saat ini. Pastikan GPS perangkat aktif.'
+  }
+  if (error.code === error.TIMEOUT) {
+    return 'Permintaan lokasi GPS habis waktu. Mencoba ulang…'
+  }
+  return error.message || 'Gagal membaca lokasi GPS perangkat.'
+}
+
 export function WorkerDashboardPage({
   deviceId,
   initialState,
@@ -132,16 +173,168 @@ export function WorkerDashboardPage({
     request: number
   } | null>(null)
 
+  // Live phone GPS tracking state
+  const [gpsEnabled, setGpsEnabled] = useState(false)
+  const [gpsStatus, setGpsStatus] = useState<
+    'idle' | 'acquiring' | 'tracking' | 'error'
+  >('idle')
+  const [gpsError, setGpsError] = useState<string | null>(null)
+  const [gpsLastSyncedAt, setGpsLastSyncedAt] = useState<string | null>(null)
+  const [liveGpsFix, setLiveGpsFix] = useState<{
+    timestamp: string
+    accuracy: number
+    geometry: PointGeometry
+  } | null>(null)
+
   const lastAlertSignatureRef = useRef<string | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
+  const lastUploadedRef = useRef<{ ts: number; coords: Position } | null>(null)
+  const didAutoFocusGpsRef = useRef(false)
 
   useEffect(() => {
     return () => {
-      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-        void audioCtxRef.current.close()
+      const ctx = audioCtxRef.current
+      if (ctx && ctx.state !== 'closed') {
+        void ctx.close()
       }
     }
   }, [])
+
+  // Watch real phone GPS when enabled
+  useEffect(() => {
+    if (!gpsEnabled) return
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return
+    }
+
+    let cancelled = false
+    let wakeLockSentinel: { release: () => Promise<void> } | null = null
+    didAutoFocusGpsRef.current = false
+    lastUploadedRef.current = null
+
+    const nav = navigator as NavigatorWithExtras
+    if (nav.wakeLock) {
+      void nav.wakeLock
+        .request('screen')
+        .then((sentinel) => {
+          if (cancelled) {
+            void sentinel.release()
+          } else {
+            wakeLockSentinel = sentinel
+          }
+        })
+        .catch(() => {
+          // Wake lock is optional
+        })
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        if (cancelled) return
+        const { latitude, longitude, accuracy } = position.coords
+        const nowMs = Date.now()
+        const nowIso = new Date(nowMs).toISOString()
+        const coords: Position = [longitude, latitude]
+
+        setGpsStatus('tracking')
+        setGpsError(null)
+        setLiveGpsFix({
+          timestamp: nowIso,
+          accuracy: Number.isFinite(accuracy) ? accuracy : 10,
+          geometry: { type: 'Point', coordinates: coords },
+        })
+
+        if (!didAutoFocusGpsRef.current) {
+          didAutoFocusGpsRef.current = true
+          setFocusPosition((current) => ({
+            latitude,
+            longitude,
+            request: (current?.request ?? 0) + 1,
+          }))
+        }
+
+        const prev = lastUploadedRef.current
+        const elapsedMs = prev ? nowMs - prev.ts : Number.POSITIVE_INFINITY
+        const movedM = prev
+          ? haversineDistanceMeters(prev.coords, coords)
+          : Number.POSITIVE_INFINITY
+
+        if (elapsedMs >= 4000 || movedM >= 5) {
+          lastUploadedRef.current = { ts: nowMs, coords }
+          void readDeviceBatteryPercent().then((battery) =>
+            reportWorkerGps({
+              deviceId,
+              latitude,
+              longitude,
+              accuracy: Number.isFinite(accuracy) ? accuracy : 10,
+              battery,
+            })
+              .then(() => {
+                if (!cancelled) setGpsLastSyncedAt(new Date().toISOString())
+              })
+              .catch((uploadErr: unknown) => {
+                if (!cancelled) {
+                  setGpsError(
+                    uploadErr instanceof Error
+                      ? uploadErr.message
+                      : 'Gagal menyinkronkan GPS ke server.',
+                  )
+                }
+              }),
+          )
+        }
+      },
+      (geoError) => {
+        if (cancelled) return
+        const message = formatGpsError(geoError)
+        setGpsError(message)
+        if (geoError.code === geoError.PERMISSION_DENIED) {
+          setGpsStatus('error')
+          setGpsEnabled(false)
+          toast.error('Izin GPS ditolak', { description: message })
+        } else {
+          setGpsStatus('error')
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 2000,
+        timeout: 15000,
+      },
+    )
+
+    return () => {
+      cancelled = true
+      navigator.geolocation.clearWatch(watchId)
+      if (wakeLockSentinel) {
+        void wakeLockSentinel.release()
+      }
+    }
+  }, [deviceId, gpsEnabled])
+
+  const handleToggleGps = () => {
+    if (gpsEnabled) {
+      setGpsEnabled(false)
+      setGpsStatus('idle')
+      setGpsError(null)
+      setLiveGpsFix(null)
+      toast('Pelacakan GPS HP dimatikan.')
+      return
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      toast.error('Browser ini tidak mendukung Geolocation GPS.')
+      return
+    }
+
+    setGpsError(null)
+    setGpsStatus('acquiring')
+    setGpsEnabled(true)
+    toast.success('GPS HP diaktifkan', {
+      description: 'Mengambil posisi langsung dari perangkat Anda…',
+    })
+  }
 
   const handleManualRefresh = useCallback(async () => {
     setRefreshing(true)
@@ -192,8 +385,10 @@ export function WorkerDashboardPage({
     }
   }, [deviceId])
 
+  const activeFix = gpsEnabled && liveGpsFix ? liveGpsFix : (portalState?.latestFix ?? null)
+
   const evaluation = useMemo(() => {
-    if (!portalState?.latestFix) {
+    if (!portalState || !activeFix) {
       return {
         matchedZones: [],
         alertLevel: 'SAFE' as ZoneAlertLevel,
@@ -201,7 +396,7 @@ export function WorkerDashboardPage({
       }
     }
 
-    const coordinates = portalState.latestFix.geometry.coordinates
+    const coordinates = activeFix.geometry.coordinates
     const matchedZones = findZonesContainingPoint(coordinates, portalState.zones)
     const alertLevel: ZoneAlertLevel =
       matchedZones.length > 0 ? getHighestAlertLevel(matchedZones) : 'SAFE'
@@ -212,10 +407,10 @@ export function WorkerDashboardPage({
       alertLevel,
       escapeGuidance,
     }
-  }, [portalState])
+  }, [activeFix, portalState])
 
   // Persistent danger alarm beep while inside a DANGER zone until muted or exited
-  const isInDanger = Boolean(portalState?.latestFix) && evaluation.alertLevel === 'DANGER'
+  const isInDanger = Boolean(activeFix) && evaluation.alertLevel === 'DANGER'
 
   useEffect(() => {
     if (!isInDanger || !soundEnabled) return
@@ -230,7 +425,7 @@ export function WorkerDashboardPage({
 
   // Trigger live notification whenever the worker enters a DANGER or WARNING zone
   useEffect(() => {
-    if (!portalState?.latestFix) return
+    if (!activeFix) return
 
     const hazardZoneIds = evaluation.matchedZones
       .filter((z) => getZoneAlertLevel(z) !== 'SAFE')
@@ -268,10 +463,10 @@ export function WorkerDashboardPage({
         description: 'Posisi Anda berada di luar zona bahaya dan waspada.',
       })
     }
-  }, [evaluation, portalState?.latestFix])
+  }, [activeFix, evaluation])
 
   const mapPositions = useMemo<CurrentPosition[]>(() => {
-    if (!portalState?.latestFix) return []
+    if (!portalState || !activeFix) return []
     return [
       {
         deviceId: portalState.device.id,
@@ -285,30 +480,30 @@ export function WorkerDashboardPage({
         lastSeen: portalState.device.lastSeen,
         zonesVersionSynced: portalState.device.zonesVersionSynced,
         deviceState: portalState.device.state,
-        timestamp: portalState.latestFix.timestamp,
-        geometry: portalState.latestFix.geometry,
-        accuracy: portalState.latestFix.accuracy,
+        timestamp: activeFix.timestamp,
+        geometry: activeFix.geometry,
+        accuracy: activeFix.accuracy,
         alertLevel: evaluation.alertLevel,
         zoneLabels: evaluation.matchedZones.map((zone) => zone.id),
       },
     ]
-  }, [evaluation.alertLevel, evaluation.matchedZones, portalState])
+  }, [activeFix, evaluation.alertLevel, evaluation.matchedZones, portalState])
 
   const escapeRoute = useMemo<EscapeRouteOverlay | null>(() => {
-    if (!portalState?.latestFix || !evaluation.escapeGuidance) return null
+    if (!activeFix || !evaluation.escapeGuidance) return null
     return {
-      from: portalState.latestFix.geometry.coordinates,
+      from: activeFix.geometry.coordinates,
       to: evaluation.escapeGuidance.nearestBorderPoint,
       distanceMeters: evaluation.escapeGuidance.distanceMeters,
       compassDirection: evaluation.escapeGuidance.compassDirection,
       bearingDegrees: evaluation.escapeGuidance.bearingDegrees,
       alertLevel: evaluation.escapeGuidance.alertLevel,
     }
-  }, [evaluation.escapeGuidance, portalState])
+  }, [activeFix, evaluation.escapeGuidance])
 
   const handleFocusSelf = () => {
-    if (!portalState?.latestFix) return
-    const [longitude, latitude] = portalState.latestFix.geometry.coordinates
+    if (!activeFix) return
+    const [longitude, latitude] = activeFix.geometry.coordinates
     setFocusPosition((current) => ({
       latitude,
       longitude,
@@ -347,7 +542,25 @@ export function WorkerDashboardPage({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground sm:inline-flex">
+            <Button
+              type="button"
+              variant={gpsEnabled ? 'default' : 'outline'}
+              size="sm"
+              onClick={handleToggleGps}
+              title={
+                gpsEnabled
+                  ? 'Matikan GPS HP langsung'
+                  : 'Gunakan GPS HP secara langsung'
+              }
+            >
+              <Satellite
+                size={14}
+                className={gpsEnabled ? 'animate-pulse' : ''}
+              />
+              <span>{gpsEnabled ? 'GPS HP Aktif' : 'GPS HP'}</span>
+            </Button>
+
+            <span className="hidden items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground md:inline-flex">
               <span className="size-2 animate-pulse rounded-full bg-emerald-500" />
               Live 3 dtk
             </span>
@@ -415,8 +628,53 @@ export function WorkerDashboardPage({
           </Card>
         ) : portalState ? (
           <>
+            {/* Live Phone GPS Status Strip */}
+            {(gpsEnabled || gpsError) && (
+              <Card className="border-border bg-card px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Satellite
+                      size={15}
+                      className={
+                        gpsStatus === 'tracking'
+                          ? 'text-emerald-600 dark:text-[#48d5a3]'
+                          : gpsStatus === 'error'
+                            ? 'text-destructive'
+                            : 'animate-pulse text-primary'
+                      }
+                    />
+                    <span className="font-medium text-foreground">
+                      {gpsStatus === 'tracking'
+                        ? 'Pelacakan GPS HP aktif'
+                        : gpsStatus === 'acquiring'
+                          ? 'Mencari sinyal satelit GPS…'
+                          : 'Status GPS HP'}
+                    </span>
+                    {liveGpsFix && (
+                      <span className="font-mono text-muted-foreground">
+                        ±{Math.round(liveGpsFix.accuracy)} m ·{' '}
+                        {liveGpsFix.geometry.coordinates[1].toFixed(5)},{' '}
+                        {liveGpsFix.geometry.coordinates[0].toFixed(5)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    {gpsError ? (
+                      <span className="font-medium text-destructive">
+                        {gpsError}
+                      </span>
+                    ) : gpsLastSyncedAt ? (
+                      <span>Tersinkron {formatTime(gpsLastSyncedAt)}</span>
+                    ) : (
+                      <span>Menunggu sinkronisasi…</span>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            )}
+
             {/* Primary Safety Alert Banner */}
-            {!portalState.latestFix ? (
+            {!activeFix ? (
               <Card className="border-border bg-card p-5">
                 <div className="flex items-start gap-4">
                   <span className="grid size-12 shrink-0 place-items-center rounded-xl border border-border bg-muted text-muted-foreground">
@@ -569,7 +827,7 @@ export function WorkerDashboardPage({
                         : 'Lokasi GPS terakhir Anda terhadap zona geofence aktif'}
                     </CardDescription>
                   </div>
-                  {portalState.latestFix && (
+                  {activeFix && (
                     <Button variant="outline" size="sm" onClick={handleFocusSelf}>
                       <LocateFixed size={14} />
                       Pusatkan
@@ -718,8 +976,10 @@ export function WorkerDashboardPage({
                         <Clock3 size={14} /> Update GPS
                       </span>
                       <span className="text-right text-xs text-foreground">
-                        {portalState.latestFix
-                          ? formatTime(portalState.latestFix.timestamp)
+                        {activeFix
+                          ? `${formatTime(activeFix.timestamp)}${
+                              gpsEnabled && liveGpsFix ? ' (HP)' : ''
+                            }`
                           : 'Belum ada fix'}
                       </span>
                     </div>

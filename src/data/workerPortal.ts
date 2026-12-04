@@ -51,3 +51,27 @@ export async function fetchWorkerPortalState(
 
   return data as unknown as WorkerPortalState
 }
+
+export type ReportWorkerGpsInput = {
+  deviceId: string
+  latitude: number
+  longitude: number
+  accuracy: number
+  battery?: number | null
+}
+
+export async function reportWorkerGps(
+  input: ReportWorkerGpsInput,
+): Promise<void> {
+  const { error } = await supabase.rpc('report_worker_gps', {
+    p_device_id: input.deviceId,
+    p_latitude: input.latitude,
+    p_longitude: input.longitude,
+    p_accuracy: Math.max(0, Math.round(input.accuracy * 10) / 10),
+    p_battery: input.battery ?? null,
+  })
+
+  if (error) {
+    throw new Error(error.message || 'Gagal mengirim koordinat GPS ke server.')
+  }
+}

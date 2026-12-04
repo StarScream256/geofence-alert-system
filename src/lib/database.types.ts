@@ -763,6 +763,16 @@ export type Database = {
         Args: { p_device_id: string }
         Returns: Json
       }
+      report_worker_gps: {
+        Args: {
+          p_accuracy?: number
+          p_battery?: number | null
+          p_device_id: string
+          p_latitude: number
+          p_longitude: number
+        }
+        Returns: Json
+      }
       get_zones_geojson: {
         Args: never
         Returns: {

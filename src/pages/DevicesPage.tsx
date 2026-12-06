@@ -34,20 +34,42 @@ import {
   endDeviceAssignment,
   simulateDeviceTelemetry,
 } from '../data/devices'
-import type { ActiveAssignment, Device, Worker, Zone } from '../types'
+import {
+  findZonesContainingPoint,
+  getZoneAlertLevel,
+  type ZoneAlertLevel,
+} from '../lib/geofence'
+import type {
+  ActiveAssignment,
+  Device,
+  LatestDeviceFix,
+  Worker,
+  Zone,
+} from '../types'
 
 type Props = {
   devices: Device[]
   assignments: ActiveAssignment[]
   workers: Worker[]
   zones: Zone[]
+  latestFixes: LatestDeviceFix[]
   dataStatus: 'loading' | 'loaded' | 'error'
   onRefresh: () => Promise<unknown> | unknown
 }
 
 function formatTime(value: string | null) {
-  if (!value) return 'Belum pernah berkomunikasi'
+  if (!value) return 'Belum ada pembaruan'
   return new Date(value).toLocaleString('id-ID')
+}
+
+function alertBadgeClasses(level: ZoneAlertLevel) {
+  if (level === 'DANGER') {
+    return 'border-red-500/35 bg-red-500/10 text-red-700 dark:border-[#ff8580]/40 dark:bg-[#ff8580]/15 dark:text-[#ff8580]'
+  }
+  if (level === 'WARNING') {
+    return 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:border-[#ffb84f]/40 dark:bg-[#ffb84f]/15 dark:text-[#ffb84f]'
+  }
+  return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-[#48d5a3]/40 dark:bg-[#48d5a3]/15 dark:text-[#48d5a3]'
 }
 
 export function DevicesPage({
@@ -56,6 +78,7 @@ export function DevicesPage({
   workers,
   dataStatus,
   zones,
+  latestFixes,
   onRefresh,
 }: Props) {
   const [showForm, setShowForm] = useState(false)
@@ -77,6 +100,9 @@ export function DevicesPage({
   })
 
   const workersById = new Map(workers.map((worker) => [worker.id, worker]))
+  const latestFixByDevice = new Map(
+    latestFixes.map((fix) => [fix.deviceId, fix]),
+  )
 
   const recentlySeenCount = devices.filter((device) =>
     isDeviceRecentlySeen(device.lastSeen),
@@ -284,6 +310,13 @@ export function DevicesPage({
     ? (workersById.get(activeAssignDialogAssignment.workerId) ?? null)
     : null
 
+  const activeSimulatorAssignment = simulatorDeviceId
+    ? (assignmentsByDevice.get(simulatorDeviceId) ?? null)
+    : null
+  const activeSimulatorWorker = activeSimulatorAssignment
+    ? (workersById.get(activeSimulatorAssignment.workerId) ?? null)
+    : null
+
 
   return (
     <div className="grid gap-4">
@@ -365,7 +398,7 @@ export function DevicesPage({
 
         {devices.length > 0 ? (
           <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-232 border-collapse text-left text-sm">
+            <table className="w-full min-w-180 border-collapse text-left text-sm">
               <thead className="bg-muted/30">
                 <tr className="border-y border-border text-muted-foreground">
                   <th className="px-4 py-3 font-medium">Perangkat</th>
@@ -373,9 +406,7 @@ export function DevicesPage({
                     Personel / shift aktif
                   </th>
                   <th className="px-4 py-3 font-medium">Baterai</th>
-                  <th className="px-4 py-3 font-medium">Komunikasi</th>
-                  <th className="px-4 py-3 font-medium">State perangkat</th>
-                  <th className="px-4 py-3 font-medium">Versi zona</th>
+                  <th className="px-4 py-3 font-medium">Lokasi terkini</th>
                   <th className="px-4 py-3 font-medium">Aksi</th>
                 </tr>
               </thead>
@@ -386,7 +417,13 @@ export function DevicesPage({
                   const worker = assignment
                     ? workersById.get(assignment.workerId)
                     : undefined
-                  const isOnline = isDeviceRecentlySeen(device.lastSeen)
+                  const fix = latestFixByDevice.get(device.id)
+                  const matchedZones = fix
+                    ? findZonesContainingPoint(fix.geometry.coordinates, zones)
+                    : []
+                  const isFresh = fix
+                    ? isDeviceRecentlySeen(fix.timestamp)
+                    : false
 
                   return (
                     <tr className="hover:bg-muted/30" key={device.id}>
@@ -398,7 +435,7 @@ export function DevicesPage({
                         <strong className="block font-medium">
                           {worker?.fullName ?? 'Tidak ada assignment aktif'}
                         </strong>
-                        <span className="text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           {assignment
                             ? `${new Date(
                                 assignment.shiftStart,
@@ -423,20 +460,49 @@ export function DevicesPage({
                       </td>
 
                       <td className="px-4 py-3">
-                        <strong className="block font-medium">
-                          {isOnline ? 'Terhubung' : 'Tidak terkini'}
-                        </strong>
-                        <span className="text-muted-foreground">
-                          {formatTime(device.lastSeen)}
-                        </span>
-                      </td>
-
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {device.state ?? 'Tidak tersedia'}
-                      </td>
-
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {device.zonesVersionSynced ?? 'Tidak tersedia'}
+                        {fix ? (
+                          <div className="grid gap-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {matchedZones.length > 0 ? (
+                                matchedZones.map((zone) => (
+                                  <span
+                                    key={zone.id}
+                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${alertBadgeClasses(
+                                      getZoneAlertLevel(zone),
+                                    )}`}
+                                  >
+                                    {zone.id}
+                                    {zone.severity ? ` · ${zone.severity}` : ''}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-xs font-medium text-muted-foreground">
+                                  Di luar zona aktif
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-xs text-foreground">
+                              {fix.geometry.coordinates[1].toFixed(5)},{' '}
+                              {fix.geometry.coordinates[0].toFixed(5)}
+                            </span>
+                            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <span>{formatTime(fix.timestamp)}</span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  isFresh
+                                    ? 'bg-emerald-500/10 text-emerald-700 dark:bg-[#48d5a3]/15 dark:text-[#48d5a3]'
+                                    : 'bg-muted/50 text-muted-foreground'
+                                }`}
+                              >
+                                {isFresh ? 'Aktif' : 'Terakhir'}
+                              </span>
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            Belum ada lokasi GPS
+                          </span>
+                        )}
                       </td>
 
                       <td className="px-4 py-3">
@@ -467,7 +533,12 @@ export function DevicesPage({
                             type="button"
                             variant="outline"
                             size="icon-sm"
-                            title="Simulasikan perangkat"
+                            disabled={!assignment || !worker}
+                            title={
+                              assignment && worker
+                                ? `Simulasikan perangkat (${worker.fullName})`
+                                : 'Tugaskan perangkat ke personel aktif terlebih dahulu'
+                            }
                             aria-label={`Simulasikan perangkat ${device.id}`}
                             onClick={() => setSimulatorDeviceId(device.id)}
                           >
@@ -528,6 +599,14 @@ export function DevicesPage({
       <VirtualDeviceSimulator
         open={simulatorDeviceId !== null}
         deviceId={simulatorDeviceId ?? ''}
+        workerName={activeSimulatorWorker?.fullName ?? null}
+        workerRole={
+          activeSimulatorWorker
+            ? [activeSimulatorWorker.roleTitle, activeSimulatorWorker.company]
+                .filter(Boolean)
+                .join(' · ') || null
+            : null
+        }
         saving={simulatorSaving}
         zones={zones}
         onClose={() => {

@@ -27,3 +27,6 @@ private
 
 # Supabase
 supabase/.temp/
+
+# Google Drive
+desktop.ini

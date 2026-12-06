@@ -22,7 +22,19 @@ type Props = {
   onNotify: (message: string) => void
 }
 
-const severityPresets = ['BAHAYA', 'WASPADA', 'NORMAL']
+const severityOptions = ['AMAN', 'WASPADA', 'BAHAYA'] as const
+type SeverityOption = (typeof severityOptions)[number]
+
+function normalizeSeverityOption(value: string | null | undefined): SeverityOption {
+  const upper = value?.trim().toUpperCase() ?? ''
+  if (upper === 'BAHAYA' || upper === 'DANGER' || upper === 'HIGH') {
+    return 'BAHAYA'
+  }
+  if (upper === 'AMAN' || upper === 'SAFE' || upper === 'NORMAL') {
+    return 'AMAN'
+  }
+  return 'WASPADA'
+}
 
 const zoneKinds = [
   'BLAST',
@@ -62,14 +74,14 @@ export function ZonesPage({
   const [draftGeometry, setDraftGeometry] = useState<GeofenceGeometry | null>(null)
   const [draftId, setDraftId] = useState('')
   const [draftKind, setDraftKind] = useState('RESTRICTED')
-  const [draftSeverity, setDraftSeverity] = useState('WASPADA')
+  const [draftSeverity, setDraftSeverity] = useState<SeverityOption>('WASPADA')
   const [warnBufferM, setWarnBufferM] = useState('30')
   const [saving, setSaving] = useState(false)
   const [zoneFocus, setZoneFocus] = useState<{ id: string; request: number } | null>(null)
 
   const [editingZone, setEditingZone] = useState<Zone | null>(null)
   const [editKind, setEditKind] = useState('RESTRICTED')
-  const [editSeverity, setEditSeverity] = useState('WASPADA')
+  const [editSeverity, setEditSeverity] = useState<SeverityOption>('WASPADA')
   const [editWarnBufferM, setEditWarnBufferM] = useState('30')
 
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
@@ -158,7 +170,7 @@ export function ZonesPage({
   const openEditZone = (zone: Zone) => {
     setEditingZone(zone)
     setEditKind(zone.kind)
-    setEditSeverity(zone.severity ?? 'WASPADA')
+    setEditSeverity(normalizeSeverityOption(zone.severity))
     setEditWarnBufferM(String(zone.warnBufferM))
   }
 
@@ -334,12 +346,19 @@ export function ZonesPage({
             </label>
             <label className="grid gap-2 text-sm text-muted-foreground">
               Severity
-              <input
+              <select
                 className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"
                 value={draftSeverity}
-                onChange={(event) => setDraftSeverity(event.target.value)}
-                maxLength={40}
-              />
+                onChange={(event) =>
+                  setDraftSeverity(normalizeSeverityOption(event.target.value))
+                }
+              >
+                {severityOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="grid gap-2 text-sm text-muted-foreground">
               Buffer (m)
@@ -553,41 +572,24 @@ export function ZonesPage({
                 </select>
               </label>
 
-              <div className="grid gap-1.5">
-                <label
-                  htmlFor="edit-zone-severity"
-                  className="text-xs font-medium text-foreground"
-                >
-                  Severity
-                </label>
-                <input
+              <label className="grid gap-1.5 text-xs font-medium text-foreground">
+                Severity
+                <select
                   id="edit-zone-severity"
                   className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground"
                   value={editSeverity}
-                  onChange={(event) => setEditSeverity(event.target.value)}
-                  maxLength={40}
+                  onChange={(event) =>
+                    setEditSeverity(normalizeSeverityOption(event.target.value))
+                  }
                   disabled={saving}
-                  required
-                />
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {severityPresets.map((preset) => (
-                    <Button
-                      key={preset}
-                      type="button"
-                      variant="outline"
-                      disabled={saving}
-                      onClick={() => setEditSeverity(preset)}
-                      className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                        editSeverity.toUpperCase() === preset
-                          ? 'border-primary bg-primary/15 text-foreground!'
-                          : 'border-border bg-muted/20 text-muted-foreground! hover:text-foreground'
-                      }`}
-                    >
-                      {preset}
-                    </Button>
+                >
+                  {severityOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
                   ))}
-                </div>
-              </div>
+                </select>
+              </label>
 
               <label className="grid gap-1.5 text-xs font-medium text-foreground">
                 Warning buffer (meter)

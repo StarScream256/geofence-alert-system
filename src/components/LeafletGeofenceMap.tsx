@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
+import { Layers } from 'lucide-react'
 import '@geoman-io/leaflet-geoman-free'
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css'
 import 'leaflet/dist/leaflet.css'
@@ -10,6 +11,61 @@ import type {
   SafetyEvent,
   Zone,
 } from '../types'
+
+type BasemapKey = 'street' | 'satellite' | 'topo'
+
+const BASEMAP_STORAGE_KEY = 'safezone-map-style'
+
+const BASEMAPS: Record<
+  BasemapKey,
+  {
+    label: string
+    url: string
+    attribution: string
+    maxZoom: number
+    subdomains?: string
+    fullColor: boolean
+  }
+> = {
+  street: {
+    label: 'Jalan',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution:
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+    fullColor: false,
+  },
+  satellite: {
+    label: 'Satelit',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution:
+      'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+    maxZoom: 19,
+    fullColor: true,
+  },
+  topo: {
+    label: 'Kontur',
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    attribution:
+      'Map data: &copy; OpenStreetMap contributors, SRTM | Map style: &copy; OpenTopoMap (CC-BY-SA)',
+    maxZoom: 17,
+    fullColor: true,
+  },
+}
+
+const BASEMAP_ORDER: BasemapKey[] = ['street', 'satellite', 'topo']
+
+function readStoredBasemap(): BasemapKey {
+  try {
+    const stored = window.localStorage.getItem(BASEMAP_STORAGE_KEY)
+    if (stored === 'street' || stored === 'satellite' || stored === 'topo') {
+      return stored
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'street'
+}
 
 
 export type SelectedMapPosition = {
@@ -104,12 +160,14 @@ function zoneStyle(zone: Zone): L.PathOptions {
   const kind = zone.kind.toUpperCase()
   const color =
     severity === 'BAHAYA' || severity === 'DANGER' || severity === 'HIGH'
-      ? '#a4c5ff'
-      : severity === 'WASPADA' || severity === 'WARNING' || severity === 'MEDIUM'
-        ? '#7898bc'
-        : kind === 'SITE' || kind === 'MUSTER' || kind === 'REST'
-          ? '#526c87'
-          : '#c1d4e8'
+      ? '#ff8580'
+      : severity === 'AMAN' || severity === 'SAFE' || severity === 'NORMAL'
+        ? '#48d5a3'
+        : severity === 'WASPADA' || severity === 'WARNING' || severity === 'MEDIUM' || severity === 'AWAS'
+          ? '#ffb84f'
+          : kind === 'SITE' || kind === 'MUSTER' || kind === 'REST'
+            ? '#48d5a3'
+            : '#7898bc'
 
   return {
     color,
@@ -157,6 +215,7 @@ export function LeafletGeofenceMap({
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
+  const tileLayerRef = useRef<L.TileLayer | null>(null)
   const savedLayersRef = useRef<L.FeatureGroup | null>(null)
   const draftLayersRef = useRef<L.FeatureGroup | null>(null)
   const liveLayersRef = useRef<L.FeatureGroup | null>(null)
@@ -167,6 +226,10 @@ export function LeafletGeofenceMap({
   const onPositionSelectRef = useRef(onPositionSelect)
   const onZoneClickRef = useRef(onZoneClick)
   const selectedMarkerRef = useRef<L.Marker | null>(null)
+
+  const [basemap, setBasemap] = useState<BasemapKey>(() => readStoredBasemap())
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false)
+  const initialBasemapRef = useRef<BasemapKey>(basemap)
 
   useEffect(() => {
     onPositionSelectRef.current = onPositionSelect
@@ -184,11 +247,15 @@ export function LeafletGeofenceMap({
       attributionControl: true,
     }).setView([0, 0], 2)
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    const initialConfig = BASEMAPS[initialBasemapRef.current]
+    const tileLayer = L.tileLayer(initialConfig.url, {
+      maxZoom: initialConfig.maxZoom,
+      attribution: initialConfig.attribution,
+      ...(initialConfig.subdomains
+        ? { subdomains: initialConfig.subdomains }
+        : {}),
     }).addTo(map)
+    tileLayerRef.current = tileLayer
 
     if (selectPosition) {
       map.on('click', (event: L.LeafletMouseEvent) => {
@@ -240,12 +307,41 @@ export function LeafletGeofenceMap({
     return () => {
       map.remove()
       mapRef.current = null
+      tileLayerRef.current = null
       savedLayersRef.current = null
       draftLayersRef.current = null
       liveLayersRef.current = null
       didInitialFitRef.current = false
     }
   }, [editable, selectPosition])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+
+    if (tileLayerRef.current) {
+      tileLayerRef.current.remove()
+    }
+
+    const config = BASEMAPS[basemap]
+    const nextLayer = L.tileLayer(config.url, {
+      maxZoom: config.maxZoom,
+      attribution: config.attribution,
+      ...(config.subdomains ? { subdomains: config.subdomains } : {}),
+    }).addTo(map)
+    nextLayer.bringToBack()
+    tileLayerRef.current = nextLayer
+  }, [basemap])
+
+  const handleSelectBasemap = (nextStyle: BasemapKey) => {
+    setBasemap(nextStyle)
+    setStyleMenuOpen(false)
+    try {
+      window.localStorage.setItem(BASEMAP_STORAGE_KEY, nextStyle)
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   useEffect(() => {
     const map = mapRef.current
@@ -451,11 +547,65 @@ export function LeafletGeofenceMap({
   }, [])
 
   return (
-    <div
-      ref={containerRef}
-      style={style}
-      className={`leaflet-map ${editable ? 'leaflet-map-editable' : ''}`}
-      aria-label={editable ? 'Peta OpenStreetMap untuk menggambar zona geofence' : 'Peta OpenStreetMap'}
-    />
+    <div className="relative h-full w-full" style={style}>
+      <div
+        ref={containerRef}
+        className={`leaflet-map h-full w-full ${editable ? 'leaflet-map-editable' : ''} ${
+          BASEMAPS[basemap].fullColor ? 'leaflet-map-fullcolor' : ''
+        }`}
+        aria-label={
+          editable
+            ? 'Peta untuk menggambar zona geofence'
+            : 'Peta interaktif geofence'
+        }
+      />
+
+      <div
+        className="absolute right-3 top-3 z-[400] flex flex-col items-end gap-1.5"
+        onClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={() => setStyleMenuOpen((open) => !open)}
+          aria-expanded={styleMenuOpen}
+          aria-label="Ubah tampilan peta"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card/95 px-2.5 py-1.5 text-xs font-medium text-card-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-accent"
+        >
+          <Layers size={14} aria-hidden="true" />
+          <span>{BASEMAPS[basemap].label}</span>
+        </button>
+
+        {styleMenuOpen && (
+          <div
+            className="grid min-w-32 gap-1 rounded-lg border border-border bg-card/95 p-1.5 shadow-lg backdrop-blur-sm"
+            role="menu"
+            aria-label="Pilihan gaya peta"
+          >
+            {BASEMAP_ORDER.map((key) => {
+              const active = basemap === key
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => handleSelectBasemap(key)}
+                  className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-primary text-primary-foreground!'
+                      : 'text-card-foreground hover:bg-muted'
+                  }`}
+                >
+                  <span>{BASEMAPS[key].label}</span>
+                  {active && <span className="size-1.5 rounded-full bg-current" />}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

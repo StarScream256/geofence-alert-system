@@ -1039,7 +1039,8 @@ function Dashboard({
               devices={devices}
               assignments={operationalSnapshot.assignments}
               workers={workers}
-              zones={operationalSnapshot.zones}
+              zones={activeZones}
+              latestFixes={operationalSnapshot.latestFixes}
               onRefresh={async () => {
                 refreshOperationalData()
                 await refreshDevices()

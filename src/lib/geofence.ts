@@ -71,6 +71,10 @@ export function getZoneAlertLevel(zone: Zone): ZoneAlertLevel {
     return 'DANGER'
   }
 
+  if (severity === 'AMAN' || severity === 'SAFE' || severity === 'NORMAL') {
+    return 'SAFE'
+  }
+
   if (
     severity === 'WARNING' ||
     severity === 'WASPADA' ||
